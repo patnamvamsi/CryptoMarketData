@@ -5,6 +5,7 @@ import sqlalchemy
 from sqlalchemy import create_engine, text
 from app.config import config as cfg
 import pandas as pd
+from psycopg2.extras import execute_values
 import logging
 from app.logger import setup_logging
 logger = logging.getLogger(__name__)
@@ -198,19 +199,49 @@ def create_sqlalchemy_engine_conn():
     return ts_engine
 
 
+KLINE_COLUMNS = ["open_time", "open", "high", "low", "close", "volume", "close_time", "quote_asset_volume",
+                 "trades", "taker_buy_base_asset_volume", "taker_buy_quote_asset_volume", "ignore"]
+
+
+def upsert_kline_query(table_name, overwrite):
+    """
+    Generate the insert statement for kline rows (for psycopg2 execute_values).
+
+    Args:
+        table_name: Target kline table
+        overwrite: Replace a stored candle that differs (True) or keep it (False)
+
+    Returns:
+        SQL query string
+    """
+    if overwrite:
+        values = KLINE_COLUMNS[1:]
+        stored = ", ".join(f"{table_name}.{c}" for c in values)
+        incoming = ", ".join(f"EXCLUDED.{c}" for c in values)
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in values)
+        action = f"DO UPDATE SET {updates} WHERE ({stored}) IS DISTINCT FROM ({incoming})"
+    else:
+        action = "DO NOTHING"
+    return f"INSERT INTO {table_name} ({', '.join(KLINE_COLUMNS)}) VALUES %s ON CONFLICT (open_time) {action}"
+
+
 def insert_kline_rows(symbol, kline, candle_sticks, session, exchange='binance'): # handle duplicate values
     """
-    Insert kline data into database using temporary table staging.
+    Insert kline data straight into the symbol's table.
+
+    There is no shared staging table, so concurrent writers (live stream, gap fill)
+    cannot lose or mix up each other's rows. Binance candles must be closed ones;
+    they replace any different stored version. Other exchanges keep the stored row.
 
     Args:
         symbol: Trading symbol
         kline: Kline interval
-        candle_sticks: List of candle data
+        candle_sticks: List of candle data (times in milliseconds)
         session: Database session
         exchange: Exchange name (default: 'binance' for backward compatibility)
 
     Returns:
-        None
+        True if the rows were committed, False otherwise
     """
     # Rollback any previous failed transaction to ensure clean state
     try:
@@ -218,42 +249,40 @@ def insert_kline_rows(symbol, kline, candle_sticks, session, exchange='binance')
     except Exception:
         pass  # Ignore if no transaction to rollback
 
-    temp_table = f'temp_kline_{exchange}'
-    meta = sqlalchemy.MetaData()
-    session.execute(text(truncate_temp_kline_table(exchange)))
-    kline_table = sqlalchemy.Table(temp_table, meta, autoload_with=session.bind)
-    kline_table_ins = kline_table.insert()
-
-    fields = ["open_time", "open", "high", "low", "close", "volume", "close_time", "quote_asset_volume",
-              "trades", "taker_buy_base_asset_volume", "taker_buy_quote_asset_volume", "ignore"]
-
-    candle_sticks = [[row[0] / 1000,
-                      float(row[1]),
-                      float(row[2]),
-                      float(row[3]),
-                      float(row[4]),
-                      float(row[5]),
-                      row[6] / 1000,
-                      float(row[7]),
-                      float(row[8]),
-                      float(row[9]),
-                      float(row[10]),
-                      float(row[11])
-                      ] for row in candle_sticks]
-    xs = [{k: v for k, v in zip(fields, row)} for row in candle_sticks]
+    table_name = get_table_name(symbol, kline, exchange)
     try:
-        session.execute(kline_table_ins, xs)
-        session.commit()
-        query, table_name = load_kline_temp_to_main(symbol, kline, exchange)
-        session.execute(text(query))
+        # keyed by open time: one statement must not touch the same row twice
+        rows = {row[0]: (row[0] / 1000,
+                         float(row[1]),
+                         float(row[2]),
+                         float(row[3]),
+                         float(row[4]),
+                         float(row[5]),
+                         row[6] / 1000,
+                         float(row[7]),
+                         float(row[8]),
+                         float(row[9]),
+                         float(row[10]),
+                         float(row[11])
+                         ) for row in candle_sticks}
+        if not rows:
+            return True
+
+        template = "(to_timestamp(%s), %s, %s, %s, %s, %s, to_timestamp(%s), %s, %s, %s, %s, %s)"
+        cursor = session.connection().connection.cursor()
+        try:
+            execute_values(cursor, upsert_kline_query(table_name, exchange == 'binance'),
+                           list(rows.values()), template=template, page_size=1000)
+        finally:
+            cursor.close()
         session.commit()
 
         # Update max_timestamp cache with latest value
         from app.cache.redis_client import get_redis_cache
         cache = get_redis_cache()
-        if cache and candle_sticks:
+        if cache:
             # Get the latest close_time from inserted data
-            latest_close_time = max(row[6] for row in candle_sticks)
+            latest_close_time = max(row[6] for row in rows.values())
             cache_key = f"cryptomarket:max_timestamp:{table_name}"
             from datetime import datetime
             cache.set(cache_key, datetime.fromtimestamp(latest_close_time).isoformat(), ttl=120)
@@ -262,8 +291,16 @@ def insert_kline_rows(symbol, kline, candle_sticks, session, exchange='binance')
         logger.error("Error " + symbol + str(ex))
         traceback.print_exception(type(ex), ex, ex.__traceback__)
         session.rollback()  # Rollback failed transaction to allow future operations
+        return False
 
-    return
+    return True
+
+
+def get_last_close_time(table_name, session):
+    """Latest stored close_time, read from the database (bypasses the cache)."""
+    result = session.execute(text(f"SELECT max(close_time) FROM {table_name}")).scalar()
+    session.commit()
+    return result
 
 def update_binance_symbols(df, session):
     ts_engine = create_sqlalchemy_engine_conn()

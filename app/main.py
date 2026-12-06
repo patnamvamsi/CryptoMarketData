@@ -15,7 +15,7 @@ from app.ingest import manage_binance_symbols as sym
 from app.ingest import historical_data_to_db as h
 from app.ingest import manage_zerodha_symbols as zerodha_sym
 from app.ingest.zerodha_historical_data import ZerodhaDownloader
-from app.stream.get_streaming_kline import StreamKLineData
+from app.stream.get_streaming_kline import StreamKLineData, stream_status
 from app.stream.stream_zerodha_kline import StreamZerodhaKLineData
 from app.stream.stream_binance_ticker import StreamBinanceTicker
 import csv
@@ -41,6 +41,11 @@ app.add_middleware(
     allow_methods=["*"],  # Allow all methods (GET, POST, OPTIONS, etc.)
     allow_headers=["*"],  # Allow all headers
 )
+try:
+    from shared.auth import APIKeyMiddleware
+    app.add_middleware(APIKeyMiddleware, extra_public=("/zerodha/callback",))
+except Exception as _auth_err:
+    logger.warning("API key middleware not loaded: %s", _auth_err)
 
 session_pool = c.get_session_pool()
 initilaise_topics()
@@ -77,6 +82,87 @@ class historicaldata_post(BaseModel):
     start_date: str
     end_date: str
     service_name: str = "unknown"
+
+
+@app.get("/health")
+def health():
+    """Timescale, Redis, Kafka, Zerodha token TTL. Public (no API key)."""
+    from datetime import datetime as _dt
+
+    components = {}
+    overall = "healthy"
+
+    try:
+        session = session_pool()
+        try:
+            session.execute(text("SELECT 1"))
+            components["timescale"] = {"status": "healthy"}
+        finally:
+            session.close()
+    except Exception as e:
+        overall = "unhealthy"
+        components["timescale"] = {"status": "unhealthy", "error": str(e)}
+
+    try:
+        if redis_cache and redis_cache.health_check():
+            components["redis"] = {"status": "healthy"}
+        else:
+            overall = "degraded" if overall == "healthy" else overall
+            components["redis"] = {"status": "unavailable"}
+    except Exception as e:
+        overall = "degraded" if overall == "healthy" else overall
+        components["redis"] = {"status": "unhealthy", "error": str(e)}
+
+    try:
+        bootstrap = getattr(config, "KAFKA_BOOTSTRAP_SERVERS", None) or os.getenv(
+            "KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"
+        )
+        from kafka import KafkaAdminClient
+        admin = KafkaAdminClient(
+            bootstrap_servers=bootstrap,
+            request_timeout_ms=2000,
+            api_version_auto_timeout_ms=2000,
+        )
+        admin.list_topics()
+        admin.close()
+        components["kafka"] = {"status": "healthy"}
+    except Exception as e:
+        if overall == "healthy":
+            overall = "degraded"
+        components["kafka"] = {"status": "unhealthy", "error": str(e)}
+
+    token = {"available": False, "ttl_seconds": None}
+    try:
+        if redis_cache:
+            from app.auth.token_manager import get_token_manager
+            tm = get_token_manager(redis_cache)
+            info = tm.get_token_info()
+            expiry = tm.get_token_expiry() if info else None
+            if info and expiry:
+                ttl = int((expiry - _dt.utcnow()).total_seconds())
+                token = {
+                    "available": True,
+                    "ttl_seconds": ttl,
+                    "expires_at": info.get("expires_at"),
+                    "user_id": info.get("user_id"),
+                }
+            elif info:
+                token = {"available": True, "ttl_seconds": None, "user_id": info.get("user_id")}
+    except Exception as e:
+        token = {"available": False, "error": str(e)}
+    components["zerodha_token"] = token
+
+    components["binance_stream"] = stream_status.snapshot()
+    if components["binance_stream"]["status"] not in ("healthy", "starting") and overall == "healthy":
+        overall = "degraded"
+
+    return {
+        "status": overall,
+        "service": "market-data",
+        "timestamp": _dt.utcnow().isoformat(),
+        "components": components,
+        "zerodha_token_ttl": token.get("ttl_seconds"),
+    }
 
 
 @app.get("/")
@@ -546,6 +632,27 @@ def get_binance_live_price(symbol: str):
         raise
     except Exception as e:
         logger.error(f"Error fetching live price for {symbol}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/zerodha/live-price/{symbol}")
+def get_zerodha_live_price(symbol: str):
+    """Latest Zerodha last price from Redis `price:zerodha:{SYM}`."""
+    try:
+        if not config.ENABLE_REDIS_CACHE or not redis_cache:
+            raise HTTPException(status_code=503, detail="Redis cache not available.")
+        redis_key = f"price:zerodha:{symbol.upper()}"
+        price_data = redis_cache.get(redis_key)
+        if not price_data:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No live price data found for {symbol.upper()}.",
+            )
+        return price_data
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching Zerodha live price for {symbol}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

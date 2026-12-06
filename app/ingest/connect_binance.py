@@ -24,6 +24,7 @@ class BinanceData:
         except Exception as ex:
             logger.error("Error getting historical klines for symbol:" + symbol + str(ex))
             traceback.print_exception(type(ex), ex, ex.__traceback__)
+            raise
 
         return candlesticks
 

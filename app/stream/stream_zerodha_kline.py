@@ -161,6 +161,28 @@ class StreamZerodhaKLineData:
 
             logger.info(f"Stored tick for {symbol}")
 
+            try:
+                from app.cache.redis_client import get_redis_cache
+                cache = get_redis_cache()
+                last = (
+                    tick_data.get("last_price")
+                    or tick_data.get("ltp")
+                    or tick_data.get("close")
+                )
+                if cache and last:
+                    cache.set(
+                        f"price:zerodha:{str(symbol).upper()}",
+                        {
+                            "exchange": "zerodha",
+                            "symbol": str(symbol).upper(),
+                            "price": float(last),
+                            "datetime": datetime.datetime.utcnow().isoformat(),
+                        },
+                        ttl=120,
+                    )
+            except Exception as redis_err:
+                logger.warning(f"Failed to write Zerodha last price to Redis: {redis_err}")
+
             # Publish to Kafka if enabled
             if STREAM_MARKET_DATA_KAFKA and self.kafka_producer:
                 try:
