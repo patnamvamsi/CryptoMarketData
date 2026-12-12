@@ -15,7 +15,7 @@ from app.exchanges.zerodha_adapter import ZerodhaAdapter
 import app.db.timescaledb.crud as q
 from app.ingest.zerodha_historical_data import ZerodhaDownloader
 from app.config.config import STREAM_MARKET_DATA_KAFKA, KAFKA_MARKET_DATA_TOPIC
-from app.kafka.kafka_utils import get_kafka_producer
+from app.kafka.kafka_utils import get_kafka_producer_or_none
 from app.logger import setup_logging
 
 logger = setup_logging()
@@ -52,7 +52,7 @@ class StreamZerodhaKLineData:
         logger.info(f"Initialized streaming for {len(self.symbols)} Zerodha symbols")
 
         # Initialize Kafka producer if enabled
-        self.kafka_producer = get_kafka_producer() if STREAM_MARKET_DATA_KAFKA else None
+        self.kafka_producer = get_kafka_producer_or_none() if STREAM_MARKET_DATA_KAFKA else None
 
         # Initialize Zerodha adapter
         try:

@@ -1,7 +1,9 @@
 import logging
+import time
+
 from kafka import KafkaProducer
 from kafka.admin import KafkaAdminClient, NewTopic
-from kafka.errors import TopicAlreadyExistsError
+from kafka.errors import NoBrokersAvailable, TopicAlreadyExistsError
 from app.config.config import (
     KAFKA_TOPICS,
     KAFKA_BOOTSTRAP_SERVERS,
@@ -10,6 +12,11 @@ from app.config.config import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Startup waits this long for the broker (e.g. after a host reboot Kafka starts later than
+# this service), then carries on without Kafka: candles are stored in TimescaleDB regardless.
+KAFKA_STARTUP_ATTEMPTS = 12
+KAFKA_STARTUP_DELAY_S = 5.0
 
 
 def create_topic(bootstrap_servers, topic_name, num_partitions=1, replication_factor=1):
@@ -22,7 +29,7 @@ def create_topic(bootstrap_servers, topic_name, num_partitions=1, replication_fa
         num_partitions: Number of partitions for the topic
         replication_factor: Replication factor for the topic
     """
-    admin_client = KafkaAdminClient(bootstrap_servers=bootstrap_servers)
+    admin_client = KafkaAdminClient(bootstrap_servers=bootstrap_servers)   # raises NoBrokersAvailable
     topic = NewTopic(name=topic_name, num_partitions=num_partitions, replication_factor=replication_factor)
     try:
         admin_client.create_topics([topic])
@@ -57,6 +64,22 @@ def create_ticker_topics_for_symbols(symbols: list):
     logger.info("Ticker topic creation completed")
 
 
+def _create_topic_with_retry(topic, attempts=None, delay=None, sleep=time.sleep):
+    attempts = KAFKA_STARTUP_ATTEMPTS if attempts is None else attempts
+    delay = KAFKA_STARTUP_DELAY_S if delay is None else delay
+    for attempt in range(1, attempts + 1):
+        try:
+            create_topic(KAFKA_BOOTSTRAP_SERVERS, topic)
+            return True
+        except NoBrokersAvailable:
+            logger.warning(f"Kafka broker not available (attempt {attempt}/{attempts})")
+        except Exception as e:
+            logger.warning(f"Kafka topic setup failed (attempt {attempt}/{attempts}): {e}")
+        if attempt < attempts:
+            sleep(delay)
+    return False
+
+
 def initilaise_topics():
     """
     Initialize standard Kafka topics on startup.
@@ -66,9 +89,13 @@ def initilaise_topics():
     if STREAM_MARKET_DATA_KAFKA:
         logger.info("Initializing standard Kafka topics")
         for topic in KAFKA_TOPICS:
-            create_topic(KAFKA_BOOTSTRAP_SERVERS, topic)
+            if not _create_topic_with_retry(topic):
+                logger.error("Kafka unavailable at startup; continuing without Kafka topics "
+                             "(candles are still stored in TimescaleDB)")
+                return False
             #in future add config and make appropriate changes to partitions\replication
         logger.info("Standard Kafka topics initialized")
+        return True
     else:
         logger.info("Kafka streaming disabled")
 
@@ -81,4 +108,13 @@ def get_kafka_producer():
         KafkaProducer instance configured with bootstrap servers
     """
     return KafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS)
+
+
+def get_kafka_producer_or_none():
+    """A producer, or None (logged) when the broker cannot be reached."""
+    try:
+        return get_kafka_producer()
+    except Exception as e:
+        logger.error(f"Kafka producer unavailable, publishing disabled: {e}")
+        return None
 

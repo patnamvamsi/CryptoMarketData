@@ -10,7 +10,7 @@ from binance import Client
 import app.db.timescaledb.crud as q
 from app.ingest import historical_data_to_db as h
 from app.config.config import STREAM_MARKET_DATA_KAFKA, KAFKA_MARKET_DATA_TOPIC
-from app.kafka.kafka_utils import get_kafka_producer
+from app.kafka.kafka_utils import get_kafka_producer_or_none
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ class StreamKLineData:
         self.kline = Client.KLINE_INTERVAL_1MINUTE
         self.symbols = q.get_active_symbols(self.session, True)
         self.stream = []
-        self.kafka_producer = get_kafka_producer() if STREAM_MARKET_DATA_KAFKA else None
+        self.kafka_producer = get_kafka_producer_or_none() if STREAM_MARKET_DATA_KAFKA else None
         self.pending_backfill = {}  # symbol -> epoch seconds to fetch from
         self.last_message_at = None
         self._stop = threading.Event()
@@ -211,7 +211,7 @@ class StreamKLineData:
             if data['k']['x']:
                 if q.insert_kline_rows(symbol, self.kline, candle_stick, self.session):
                     self.status.last_stored_at = self.clock()
-            if STREAM_MARKET_DATA_KAFKA:
+            if STREAM_MARKET_DATA_KAFKA and self.kafka_producer:
                 self.kafka_producer.send(KAFKA_MARKET_DATA_TOPIC, json.dumps(candle_stick).encode('utf-8'))
         except Exception:
             logger.exception("Error handling Binance kline message")
