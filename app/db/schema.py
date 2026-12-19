@@ -55,6 +55,25 @@ CREATE_TABLE_STATEMENTS: dict[str, str] = {
         )
     """,
 
+    # US equities 1-minute OHLCV (mito0o852/OHLCV-1m seed) — mirrors crypto_ohlcv exactly
+    "us_equity_ohlcv": """
+        CREATE TABLE IF NOT EXISTS us_equity_ohlcv (
+            time               TIMESTAMPTZ  NOT NULL,
+            exchange           TEXT         NOT NULL,
+            symbol             TEXT         NOT NULL,
+            interval           TEXT         NOT NULL,
+            open               NUMERIC,
+            high               NUMERIC,
+            low                NUMERIC,
+            close              NUMERIC,
+            volume             NUMERIC,
+            quote_volume       NUMERIC,
+            trades             INTEGER,
+            taker_buy_base_vol NUMERIC,
+            taker_buy_quote_vol NUMERIC
+        )
+    """,
+
     "corporate_events": """
         CREATE TABLE IF NOT EXISTS corporate_events (
             ex_date            DATE    NOT NULL,
@@ -191,6 +210,13 @@ HYPERTABLE_STATEMENTS: dict[str, str] = {
             if_not_exists       => TRUE
         )
     """,
+    "us_equity_ohlcv": """
+        SELECT create_hypertable(
+            'us_equity_ohlcv', 'time',
+            chunk_time_interval => INTERVAL '1 week',
+            if_not_exists       => TRUE
+        )
+    """,
     "corporate_events": """
         SELECT create_hypertable(
             'corporate_events', 'ex_date',
@@ -251,6 +277,10 @@ INDEX_STATEMENTS: dict[str, list[str]] = {
         "CREATE INDEX IF NOT EXISTS idx_crypto_ohlcv_symbol_time ON crypto_ohlcv (symbol, time DESC)",
         "CREATE INDEX IF NOT EXISTS idx_crypto_ohlcv_exchange_symbol ON crypto_ohlcv (exchange, symbol, time DESC)",
     ],
+    "us_equity_ohlcv": [
+        "CREATE INDEX IF NOT EXISTS idx_us_equity_ohlcv_symbol_time ON us_equity_ohlcv (symbol, time DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_us_equity_ohlcv_exchange_symbol ON us_equity_ohlcv (exchange, symbol, time DESC)",
+    ],
     "zerodha_ohlcv": [
         "CREATE INDEX IF NOT EXISTS idx_zerodha_ohlcv_symbol_time ON zerodha_ohlcv (symbol, time DESC)",
     ],
@@ -308,6 +338,16 @@ COMPRESSION_STATEMENTS: dict[str, list[str]] = {
         )
         """,
         "SELECT add_compression_policy('crypto_ohlcv', INTERVAL '7 days', if_not_exists => TRUE)",
+    ],
+    "us_equity_ohlcv": [
+        """
+        ALTER TABLE us_equity_ohlcv SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'symbol',
+            timescaledb.compress_orderby   = 'time DESC'
+        )
+        """,
+        "SELECT add_compression_policy('us_equity_ohlcv', INTERVAL '7 days', if_not_exists => TRUE)",
     ],
     "zerodha_ohlcv": [
         """

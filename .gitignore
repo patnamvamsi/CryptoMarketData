@@ -32,3 +32,6 @@ graphify-out/
 .idea/
 .claude/
 logs/
+
+# Seed-loader runtime state (resumable progress) — not source
+us_seed_loader_progress.json
