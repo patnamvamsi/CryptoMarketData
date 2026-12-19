@@ -336,6 +336,12 @@ def app_startup():
         except Exception as e:
             logger.error(f"Error during cache warming: {e}")
 
+    # Binance perpetual funding (D-05): refresh after each 8-hourly funding time
+    from apscheduler.triggers.cron import CronTrigger as _FundingCron
+    scheduler.add_job(update_binance_funding, _FundingCron(hour='0,8,16', minute=5, timezone='UTC'),
+                      id='binance_funding', name='Binance funding rates', replace_existing=True)
+    threading.Thread(target=update_binance_funding, daemon=True, name="BinanceFundingCatchup").start()
+
     scheduler.start()
     logger.info("Background scheduler started successfully")
 
@@ -394,6 +400,27 @@ def update_market_data(symbol: str):
     msg = c.fetch_recent_historical_data(symbol)
     mkt_data_session.close()
     return msg
+
+
+def update_binance_funding(symbols=None):
+    """Store new 8-hourly funding rates for the active Binance symbols (D-05)."""
+    from app.ingest import binance_funding
+    from app.db.timescaledb import crud
+    session = session_pool()
+    try:
+        symbols = symbols or crud.get_active_symbols(session, active=True)
+        return binance_funding.update_all(session, symbols)
+    except Exception as exc:
+        logger.error("Binance funding update failed: %s", exc, exc_info=True)
+        return [{"error": f"{type(exc).__name__}: {exc}"}]
+    finally:
+        session.close()
+
+
+@app.post("/binance/funding/update")
+def binance_funding_update(symbol: str = None):
+    """Fetch funding rates after the last stored one (all active symbols, or one)."""
+    return {"results": update_binance_funding([symbol] if symbol else None)}
 
 
 @app.get("/binance/active-symbols")
