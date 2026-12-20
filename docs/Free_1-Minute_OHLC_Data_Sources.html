@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>Free 1-Minute OHLC Data Sources</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f4f6f5; --panel:#ffffff; --panel2:#eef2f0; --ink:#12201c; --muted:#5a6d67;
+  --line:#d7e0db; --accent:#0b7a5c; --accent-ink:#ffffff; --amber:#9a6206; --amber-bg:#fdf3dd;
+  --red:#b3261e; --red-bg:#fdecea; --green-bg:#e2f2ea; --chip:#e8efec; --code:#0e2a22;
+  --shadow:0 1px 3px rgba(18,32,28,.08),0 8px 24px rgba(18,32,28,.05);
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0b1210;--panel:#131e1a;--panel2:#182620;--ink:#e6efeb;--muted:#9db3aa;--line:#263832;
+  --accent:#2fbf94;--accent-ink:#06231a;--amber:#f0b84a;--amber-bg:#2b2110;--red:#ff8a80;--red-bg:#331714;
+  --green-bg:#123128;--chip:#1c2e28;--code:#9fe8cd;--shadow:0 1px 3px rgba(0,0,0,.4)}
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",system-ui,sans-serif;line-height:1.55;
+  padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+button,input{font:inherit} button{min-height:40px;cursor:pointer}
+a{color:var(--accent);text-underline-offset:2px;overflow-wrap:anywhere}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 64px}
+.mono{font-family:"IBM Plex Mono",monospace}
+h1,h2,h3{font-family:Archivo,system-ui,sans-serif;line-height:1.15;margin:0}
+h2{font-size:clamp(22px,4vw,30px);letter-spacing:-.02em;margin:44px 0 6px}
+h3{font-size:18px;letter-spacing:-.01em}
+.lede{font-size:clamp(16px,2.4vw,19px);color:var(--muted);max-width:72ch}
+.kicker{font-family:"IBM Plex Mono",monospace;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600}
+.hero{padding:18px 0 4px}
+.hero h1{font-size:clamp(30px,6vw,52px);letter-spacing:-.03em;max-width:16ch}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.meta{font-size:13px;color:var(--muted);margin-top:12px;max-width:78ch}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:22px 0 6px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:var(--shadow)}
+.stat b{display:block;font-family:Archivo,sans-serif;font-size:26px;letter-spacing:-.02em}
+.stat span{font-size:13px;color:var(--muted)}
+.callout{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:18px 0;background:var(--panel);box-shadow:var(--shadow)}
+.callout.warn{background:var(--amber-bg);border-color:transparent}
+.callout p{margin:6px 0}
+.controls{position:sticky;top:0;z-index:20;background:var(--bg);padding:14px 0 10px;border-bottom:1px solid var(--line);margin-top:26px}
+.controls input{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--panel);color:var(--ink);font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;min-height:40px}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.count{font-size:13px;color:var(--muted);margin-top:8px;font-family:"IBM Plex Mono",monospace}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin-top:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px}
+.card h3 a{color:inherit;text-decoration:none}
+.card h3 a:hover{text-decoration:underline}
+.badges{display:flex;flex-wrap:wrap;gap:6px}
+.badge{font-family:"IBM Plex Mono",monospace;font-size:11px;font-weight:600;letter-spacing:.04em;padding:4px 8px;border-radius:999px;background:var(--chip);color:var(--muted)}
+.badge.best{background:var(--green-bg);color:var(--accent)}
+.badge.warnb{background:var(--amber-bg);color:var(--amber)}
+.badge.badb{background:var(--red-bg);color:var(--red)}
+.kv{font-size:14px}
+.kv dt{font-family:"IBM Plex Mono",monospace;font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-top:10px}
+.kv dd{margin:2px 0 0}
+.caveat{font-size:14px;background:var(--panel2);border-radius:10px;padding:10px 12px}
+.caveat b{color:var(--amber)}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:6px}
+.links a{display:inline-flex;align-items:center;min-height:38px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-size:13px;font-weight:600;background:var(--panel)}
+.links a.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+details{font-size:14px}
+summary{cursor:pointer;font-weight:600;min-height:38px;display:flex;align-items:center;color:var(--accent)}
+details ul, .plain{margin:8px 0;padding-left:20px}
+details li,.plain li{margin:5px 0}
+.rank{counter-reset:r;list-style:none;padding:0;margin:14px 0;display:grid;gap:10px}
+.rank li{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px 14px 58px;position:relative;box-shadow:var(--shadow)}
+.rank li::before{counter-increment:r;content:counter(r);position:absolute;left:14px;top:14px;width:30px;height:30px;border-radius:50%;
+  background:var(--accent);color:var(--accent-ink);font-family:Archivo,sans-serif;font-weight:800;display:flex;align-items:center;justify-content:center}
+.rank b{display:block}
+.rank span{color:var(--muted);font-size:14px}
+.timeline{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow);margin-top:16px;overflow:hidden}
+.tl-row{display:grid;grid-template-columns:minmax(120px,210px) 1fr;gap:12px;align-items:center;margin:12px 0;font-size:13px}
+.tl-track{position:relative;height:22px;background:var(--panel2);border-radius:6px}
+.tl-bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--accent);min-width:8px}
+.tl-bar.alt{background:var(--amber)} .tl-bar.grey{background:var(--muted)}
+.tl-axis{display:grid;grid-template-columns:minmax(120px,210px) 1fr;gap:12px;font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--muted)}
+.tl-axis div:last-child{display:flex;justify-content:space-between}
+@media(max-width:560px){.tl-row,.tl-axis{grid-template-columns:1fr;gap:4px}}
+.tablewrap{margin-top:14px;display:grid;gap:10px}
+.trow{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
+.trow b{font-family:Archivo,sans-serif}
+.trow p{margin:4px 0;font-size:14px;color:var(--muted)}
+.trow p strong{color:var(--ink)}
+.hidden{display:none!important}
+.empty{padding:28px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:14px;margin-top:16px}
+.foot{margin-top:48px;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:16px}
+code{font-family:"IBM Plex Mono",monospace;font-size:.92em;color:var(--code);overflow-wrap:anywhere}
+.sec-note{color:var(--muted);max-width:76ch;margin:6px 0 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <p class="kicker">US equities · options · futures — 1-minute OHLCV</p>
+  <h1>Free minute bars exist. <em>Trust is the scarce part.</em></h1>
+  <p class="lede">Bulk US equity 1-minute history really is available for $0 — but almost all of it is community uploads with weak licensing and provenance. The cleanest routes are narrower: an academic IEX dataset, Alpaca's free API, Massive's targeted aggregates, and one big Syncster release that also covers options and futures.</p>
+  <p class="meta">Compiled 20 December 2026 (AEDT) from web research including Reddit/quant-forum searches. Confidence is high for the existence and headline limits of these sources, medium for exact free-tier numbers — most vendor limits come from independent December 2026 comparisons rather than sign-ups, and two Hugging Face pages were read live. No sign-ins, downloads or purchases were performed. Prices and limits change often: re-check a vendor's pricing page before building a pipeline on it.</p>
+  <div class="stats">
+    <div class="stat"><b>7.69B</b><span>bars in the anchor dataset, Jan 1992–Mar 2026, 81,306 tickers</span></div>
+    <div class="stat"><b>12,050</b><span>stock/ETF symbols in Syncster's expanded release, 2003–2026</span></div>
+    <div class="stat"><b>5,995</b><span>options underlyings, 2.39B 1-min trade bars, 2014–2026 (Syncster)</span></div>
+    <div class="stat"><b>200/min</b><span>Alpaca free historical API calls — SIP bars older than 15 min, back to 2016</span></div>
+  </div>
+</header>
+
+<section aria-labelledby="best">
+  <h2 id="best">Best bets, by job</h2>
+  <p class="sec-note">Start here. Everything below is the evidence and the long tail behind these picks.</p>
+  <div class="tablewrap">
+    <div class="trow"><b>Bulk equity 1-min, deepest</b><p><strong>mito0o852/OHLCV-1m + Syncster h0d4r1</strong> — 1992–2026 / 12,050 symbols 2003–2026. Catch: no clear licence, undocumented provenance, unadjusted prices (anchor), survivorship-biased index groups (Syncster). Validate before trusting.</p></div>
+    <div class="trow"><b>Bulk equity 1-min, cleanest rights</b><p><strong>HF Data Library / IEX HIST</strong> — documented, CC BY 4.0 compilation, academic use. Catch: IEX-only (~2–3% of volume), 2022–present, ~1.25k tickers.</p></div>
+    <div class="trow"><b>Equity 1-min via API, ongoing</b><p><strong>Alpaca Basic</strong> — consolidated SIP history older than 15 minutes is free back to 2016, 200 calls/min. Catch: account/KYC, no redistribution, pagination (10k points/request).</p></div>
+    <div class="trow"><b>Options 1-min bulk</b><p><strong>Syncster h0d4r1</strong> — 5,995 underlyings, 2.39B rows, 2014–2026. Catch: trade OHLCV only — no NBBO, Greeks, IV or open interest; licence/provenance unknown.</p></div>
+    <div class="trow"><b>Options 1-min targeted / recent</b><p><strong>Massive Options Basic; Alpaca options bars</strong> — Massive: 2 years, 5 calls/min. Alpaca: since Feb 2024, 200 calls/min, latest 15 min blocked free; live free feed is “indicative”, not OPRA.</p></div>
+    <div class="trow"><b>Futures 1-min bulk</b><p><strong>Syncster (ES/NQ/GC/SI 2016–2026); Databento $125 credit</strong> — Syncster's roll method is undocumented. Databento has the best provenance, CME since 2010, but the credit is one-time.</p></div>
+    <div class="trow"><b>Backtesting without downloading</b><p><strong>QuantConnect free cloud</strong> — minute equities since 1998, OPRA options since 2012, futures since 2009 — inside the platform only, export restricted.</p></div>
+  </div>
+
+  <div class="timeline" aria-label="Coverage depth by source">
+    <h3>How far back each route reaches</h3>
+    <div class="tl-row"><div>Anchor OHLCV-1m (equities)</div><div class="tl-track"><div class="tl-bar" style="left:0%;width:100%"></div></div></div>
+    <div class="tl-row"><div>Syncster stocks (S&amp;P 500 group)</div><div class="tl-track"><div class="tl-bar" style="left:32%;width:68%"></div></div></div>
+    <div class="tl-row"><div>Syncster options</div><div class="tl-track"><div class="tl-bar alt" style="left:65%;width:35%"></div></div></div>
+    <div class="tl-row"><div>Alpaca equities / Syncster futures</div><div class="tl-track"><div class="tl-bar" style="left:71%;width:29%"></div></div></div>
+    <div class="tl-row"><div>HF Data Library (IEX)</div><div class="tl-track"><div class="tl-bar grey" style="left:88%;width:12%"></div></div></div>
+    <div class="tl-row"><div>Massive free (2 years)</div><div class="tl-track"><div class="tl-bar grey" style="left:94%;width:6%"></div></div></div>
+    <div class="tl-axis"><div></div><div><span>1992</span><span>2003</span><span>2014</span><span>2016</span><span>2022</span><span>2026</span></div></div>
+    <p class="meta">Most Syncster symbols start 2016-01-04; only its index groups reach back to 2003. Alpaca options bars start Feb 2024.</p>
+  </div>
+
+  <div class="callout warn">
+    <h3>⚠ The licence problem, plainly</h3>
+    <p>The biggest free datasets carry <strong>no licence or an “other / research only” licence</strong> and undocumented provenance. That is fine for personal research and backtesting; it is not a basis for redistribution or a commercial product. Exchange licensing is exactly why deep free futures minute data is hard to find — practitioner forums make the same point.</p>
+  </div>
+</section>
+
+<div class="controls" role="search">
+  <input id="q" type="search" placeholder="Search sources — try “options”, “ES”, “Parquet”, “IEX”…" aria-label="Search sources">
+  <div class="chips" id="chips">
+    <button class="chip" data-f="all" aria-pressed="true">All sources</button>
+    <button class="chip" data-f="bulk" aria-pressed="false">Bulk datasets</button>
+    <button class="chip" data-f="api" aria-pressed="false">Free APIs &amp; brokers</button>
+    <button class="chip" data-f="options" aria-pressed="false">Options</button>
+    <button class="chip" data-f="futures" aria-pressed="false">Futures</button>
+    <button class="chip" data-f="sample" aria-pressed="false">Samples &amp; partial</button>
+    <button class="chip" data-f="avoid" aria-pressed="false">Not free for 1-min</button>
+  </div>
+  <div class="count" id="count" aria-live="polite"></div>
+</div>
+<div class="empty hidden" id="empty">No sources match that filter. Try clearing the search.</div>
+
+<section data-section aria-labelledby="bulk">
+  <h2 id="bulk">1 · Bulk downloadable datasets</h2>
+  <p class="sec-note">Download once, own the archive. This is where the depth is — and where provenance is weakest.</p>
+  <div class="grid">
+
+  <article class="card" data-tags="bulk">
+    <div class="badges"><span class="badge best">★ Deepest equities</span><span class="badge">Hugging Face</span><span class="badge">Parquet</span></div>
+    <h3><a href="https://huggingface.co/datasets/mito0o852/OHLCV-1m">mito0o852/OHLCV-1m — your anchor</a></h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>US stocks/ETFs, 1-min OHLCV. Columns: UTC timestamp (minute start), open, high, low, close, volume, ticker.</dd>
+      <dt>Depth / universe</dt><dd>1992–2026, monthly Parquet (<code>ohlcv_1992-01</code> … <code>ohlcv_2026-03</code>). Independent audit of a pinned revision: 411 monthly files, 87.7 GB compressed, Jan 1992–Mar 2026, no missing months, <strong>7.69 billion bars, 81,306 tickers</strong>. Dec 2025 alone: 23,095 tickers / 30.79m rows. Recent months include pre/post-market; early years almost entirely regular session.</dd>
+      <dt>Access</dt><dd>Bulk Parquet download from Hugging Face; no API rate limit in the usual sense.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> card says originally sourced from Finnhub.io; <strong>no licence on the card</strong> — redistribution permission unknown. Prices <strong>unadjusted</strong> (audit found 6,944 corporate-action events). Bars exist only for minutes with trades. Venue scope undocumented (consolidated vs single-venue unknown). Delisted securities are present — only ~22–26% of 1992 tickers survive to the later period, indicating <strong>low survivorship bias</strong>. Timestamps are true UTC; DST handling appeared correct.</p>
+    <details><summary>Mirror &amp; audit detail</summary><ul>
+      <li>Search surfaced a mirror/card at Ashutosh53/OHLCV-1m whose text still refers to mito0o852/OHLCV-1m; canonical owner status was not verified live.</li>
+      <li>Pilot months in the audit: Jun 1992 = 8,267 tickers; Jun 2009 = 8,050.</li>
+    </ul></details>
+    <div class="links"><a class="primary" href="https://huggingface.co/datasets/mito0o852/OHLCV-1m">Dataset ↗</a><a href="https://huggingface.co/datasets/Ashutosh53/OHLCV-1m">Mirror ↗</a><a href="https://git.spboucher.ai/wp15_uqo/blob/main/docs/DATA_AUDIT.md">Independent audit ↗</a><a href="https://marketparquet.com/guides/stock-market-data-parquet-datasets">Source: marketparquet.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="bulk options futures">
+    <div class="badges"><span class="badge best">★ Best bulk options</span><span class="badge">Hugging Face</span><span class="badge">Verified live</span></div>
+    <h3><a href="https://huggingface.co/datasets/h0d4r1/historical-market-data">Syncster — expanded release (h0d4r1)</a></h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>1-min stock bars, 1-min options bars, futures 1-min + tick, global indices, VIX, Fed funds/Treasury yields, macro, short interest/volume, open interest, options flow. Timestamps UTC; one file per stock symbol, options by underlying/expiry year, futures by root.</dd>
+      <dt>Depth / universe</dt><dd><strong>Stocks:</strong> 12,050 symbols, 3.24B rows, 39.26 GB, 2003-09-10 → 2026-10-24 (most symbols start 2016-01-04). S&amp;P 500 group: 502 symbols from 2003. <strong>Options:</strong> 5,995 underlyings, 2.39B rows, 24.16 GB, 2014-06-02 → 2026-10-26 — columns <code>ts, underlying, expiry, right, strike, OHLCV</code>, trade bars only. <strong>Futures:</strong> continuous 1-min ES, NQ, GC, SI only, 8.0m rows, 2016-05-29 → 2026-10-20, plus tick for the same roots from 2025-09-19.</dd>
+      <dt>Access</dt><dd>Bulk Parquet download; not gated on the page viewed. Card states 66.90 GB / 6.08B rows built 2026-10-30; the Hugging Face sidebar showed different totals (9.04B rows / 78.1 GB) — treat neither as unique underlying rows.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> licence “other”, research/education only, as-is. Index-group membership is constituents <strong>as of Oct 2026</strong> — survivorship-biased for historical backtests; delisted coverage in <code>all_stocks</code> undocumented. Adjustment, provenance and futures roll method undocumented; expired-option completeness must be validated. No bid/ask, Greeks, IV or OI in the options bars.</p>
+    <p class="kv">Likely the best free bulk options source and one of the best equity/futures sources — subject to a licence/provenance audit and spot-validation against a known vendor.</p>
+    <div class="links"><a class="primary" href="https://huggingface.co/datasets/h0d4r1/historical-market-data">Dataset ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="bulk options futures">
+    <div class="badges"><span class="badge">Hugging Face</span><span class="badge warnb">Gated</span><span class="badge">Verified live</span></div>
+    <h3><a href="https://huggingface.co/datasets/syncster-data/us-market-1m-data">Syncster — gated release</a></h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>1-min OHLCV for US stocks, stock/ETF options, futures, indices and BTC/USD. Built by Syncster (syncster.app).</dd>
+      <dt>Depth / size</dt><dd>~3.4 billion rows, ~33 GB total, Parquet inside zip parts with SHA256 files; grows in batches. Main folder: ~20 GB in five zip parts, 3,587 Parquet files, 2.03B rows of options + stock bars. Later batches add futures, more stocks (175 tickers 2021–2026 in batch 4) and BTC/USD 2017–2026. No batch 6; unzip in folder order, newer overwrites.</dd>
+      <dt>Access</dt><dd>Gated — Hugging Face login/signup and acceptance of conditions required.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> licence “other”, as-is, no warranty, for research/backtesting. Provenance, adjustment, survivorship handling and futures roll method undocumented. Price/volume bars only; no quotes/Greeks stated. Prefer the expanded h0d4r1 release unless you need a batch only here.</p>
+    <div class="links"><a class="primary" href="https://huggingface.co/datasets/syncster-data/us-market-1m-data">Dataset ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="bulk">
+    <div class="badges"><span class="badge best">★ Cleanest rights</span><span class="badge">Academic</span><span class="badge">IEX-only</span></div>
+    <h3><a href="https://hfdatalibrary.com/">HF Data Library</a></h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>US equities/ETFs, 1-min OHLCV built from IEX Exchange HIST trade reports; also 5/15/30-min, hourly, daily, weekly, monthly. Raw and Clean versions.</dd>
+      <dt>Depth / universe</dt><dd>Main segment <strong>2022-03-07 → present</strong>, daily automated updates, ~1.25k tickers (figures conflict by page: 1,253 tickers / 304.5m bars on the homepage; another source says 1,391). A claimed pre-2022 segment from PiTrading is unverified.</dd>
+      <dt>Access</dt><dd>Hugging Face repo is documentation only; data via direct Parquet/CSV downloads or REST API at api.hfdatalibrary.com after free registration (free key reportedly 100 downloads/minute). Maintainer: Ahmed Elkassabgi, University of Central Arkansas.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> compilation/documentation CC BY 4.0, but the site also says academic research only / not for trading and IEX HIST terms apply. <strong>IEX-only</strong> (~2–3% of consolidated volume): volumes and some prices differ from the full tape; illiquid names may miss minutes/days. Split-adjusted only in current files — and files downloaded before 2026-10-06 carried dividend adjustment, so don't combine old and new downloads.</p>
+    <div class="links"><a class="primary" href="https://hfdatalibrary.com/pages/data">Data page ↗</a><a href="https://huggingface.co/datasets/elkassabgi/hfdatalibrary">Hugging Face ↗</a><a href="https://hfdatalibrary.com/">hfdatalibrary.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="bulk">
+    <div class="badges"><span class="badge">Raw archive</span><span class="badge">IEX-only</span><span class="badge">DIY parsing</span></div>
+    <h3>IEX Exchange HIST (raw pcap)</h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>Raw IEX TOPS (top-of-book quotes/last sale) and DEEP (price-aggregated depth) daily pcap files, T+1, free, no key/login observed in an Oct 2026 check. You parse the binary feed and aggregate trades into 1-min bars yourself.</dd>
+      <dt>Depth / size</dt><dd>TOPS from 2016-12-12; DEEP from 2017-05-15. Very large — one tool claimed ~17.5 TB across 4,984 files as of 2026-03-30 including DEEP+; daily files can be multiple GB in 2026.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> IEX-only trading, not the consolidated tape; unadjusted (corporate actions are manual). Terms require citation if distributing (“Data provided for free by IEX…”) and agreement to IEX Historical Data Terms. Not to be confused with IEX Cloud, retired 2024-08-31. Truly free and redistributable with attribution — but engineering- and storage-heavy.</p>
+    <div class="links"><a href="https://signal-lab.qdt.ai/datasets/iex-hist">Source: signal-lab.qdt.ai ↗</a><a href="https://github.com/vargalabs/iex-download">Downloader (GitHub) ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="bulk futures">
+    <div class="badges"><span class="badge">Kaggle</span><span class="badge warnb">Weak provenance</span></div>
+    <h3>Smaller Kaggle &amp; Hugging Face sets</h3>
+    <dl class="kv">
+      <dt>What's there</dt><dd>Useful for a single instrument or a quick test, not a market-wide archive:</dd>
+    </dl>
+    <ul class="plain">
+      <li><strong>SPY 1-min 2008–2021</strong> — one compressed CSV, 2.07m rows, 145.51 MB. Title overclaims (“S&amp;P 500”); provenance/licence weak. <a href="https://www.kaggle.com/datasets/gratefuldata/intraday-stock-data-1-min-sp-500-200821">Kaggle ↗</a> · <a href="https://www.kaggle.com/datasets/rockinbrock/spy-1-minute-data/code">cleaned twin ↗</a></li>
+      <li><strong>Huge Stock Price Data / FutureSharks</strong> — minute bars for SPXUSD 2010–2018, Nikkei/DAX/EuroStoxx, FX, crypto and Oanda CFD-like instruments 2005–2020. Not US single names or exchange futures. <a href="https://www.kaggle.com/datasets/arashnic/stock-data-intraday-minute-bar">Kaggle ↗</a> · <a href="https://github.com/FutureSharks/financial-data">GitHub ↗</a></li>
+      <li><strong>Global Markets OHLCV intraday</strong> — ~12k tickers across US/EU/JP/KR/HK, indices, FX, futures, crypto; 1m–90m snapshots, built from Yahoo rolling windows via GitHub Actions. Yahoo terms/provenance issues; snapshot duplication/gaps. Useful only as an accumulating archive. <a href="https://www.kaggle.com/datasets/benjaminpo/finance-dataset-intraday">Kaggle ↗</a></li>
+      <li><strong>NQ futures 1-min 2022–2025</strong> — ~1.05m rows, 2022-12-26 → 2025-12-11, RTH+ETH with VWAP fields; roll/provenance weak. <a href="https://www.kaggle.com/datasets/tgtanalytics/nq-futures-1min-bar-2022-2025">Kaggle ↗</a></li>
+      <li><strong>TradingView-derived NQ/CL/GC</strong> — continuous NQ1!/CL1!/GC1! 1-min CSVs, ~400k–600k rows each, UTC; exact years not established. <a href="https://www.kaggle.com/datasets/youneseloiarm/nasdaq-cme-future-nq/data">NQ ↗</a> <a href="https://www.kaggle.com/datasets/youneseloiarm/nymex-crude-oil-futures-dataset-cl-contract">CL ↗</a> <a href="https://www.kaggle.com/datasets/youneseloiarm/comex-gold-futures-dataset-gc-contract">GC ↗</a></li>
+      <li><strong>Twelve Data world model (HF)</strong> — 51 large-cap US equities, 1-min for a few years, regular session, unadjusted, enriched indicators. Niche ML set. <a href="https://huggingface.co/datasets/twelvedata/financial-world-model">Hugging Face ↗</a></li>
+      <li><strong>EQUIML</strong> — minute OHLCV CSVs for major companies; universe/date range unclear, unverified. <a href="https://www.kaggle.com/datasets/manognap2505/equiml">Kaggle ↗</a></li>
+      <li><strong>Radha7 Yahoo/TradingView store (HF)</strong> — claims top-1000 NYSE/NASDAQ/NSE across many timeframes incl. 1-min; claims mix daily/intraday history — dubious, unverified. <a href="https://huggingface.co/datasets/Radha7/Stock-data-Yahoo-Finance">Hugging Face ↗</a></li>
+    </ul>
+    <p class="caveat"><b>Excluded:</b> HaiwenWang SP500 PIT benchmark — point-in-time S&amp;P 500 1-min 2016–2025, 86 GB, survivorship-free design, but gated and explicitly derived from licensed CRSP/commercial data (“Do NOT redistribute publicly”). Not a genuinely free public source. <a href="https://huggingface.co/datasets/HaiwenWang/sp500-pit-benchmark">Hugging Face ↗</a></p>
+  </article>
+
+  <article class="card" data-tags="bulk futures sample">
+    <div class="badges"><span class="badge">Index/CFD proxy</span><span class="badge warnb">Not CME</span></div>
+    <h3>HistData.com</h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>Free, no account, 1-min OHLC for FX and some index/commodity CFDs back to 2000, monthly/yearly ZIP CSVs. Relevant: SPX/USD (SPX500), Nasdaq-100/NSXUSD in some tools, WTI crude, gold.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> <strong>not</strong> exchange-traded ES/NQ/CL/GC; volume may be tick/placeholder. Timestamps EST (UTC−5) without DST adjustment; month-boundary duplicates/gaps possible. Good free index/CFD proxy history; not a CME substitute.</p>
+    <div class="links"><a href="https://pypi.org/project/histdata/">Source: pypi.org ↗</a><a href="https://fxabsolute.com/where-to-get-free-m1-forex-data">Source: fxabsolute.com ↗</a><a href="https://stratcraft.ai/histdata">Source: stratcraft.ai ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="bulk options sample">
+    <div class="badges"><span class="badge warnb">EOD only — not minute</span><span class="badge">Options chains</span></div>
+    <h3>Free options EOD archives (adjacent)</h3>
+    <p class="kv">These fail the 1-minute requirement but are the best free options history with Greeks/IV — worth knowing alongside minute trade bars.</p>
+    <ul class="plain">
+      <li><strong>DoltHub options</strong> — free public SQL database, no account/key for API queries; bulk clone via Dolt CLI (tens of GB). Bid/ask/IV/Greeks for ETFs + S&amp;P 500 components, ~1,500–2,321 symbols, history from Feb 2019/2020, older days sampled. Sampled chains (~3–4 expiries); no volume/OI/spot. <a href="https://www.dolthub.com/repositories/post-no-preference/options/doc/main">DoltHub ↗</a></li>
+      <li><strong>Philipp Dubach mirrors</strong> — original 104-ticker 2008–2025 EOD dataset went offline in 2026; a surviving mirror has SPY/QQQ/IWM EOD chains 2008/2011–2025, 53.4m contract-day rows, ~1.6 GB, Greeks/IV/OI, MIT-labelled preservation mirror (underlying exchange-data rights still caveated). <a href="https://github.com/anahatsingh-ui/options-dataset-hist">GitHub ↗</a></li>
+      <li><strong>Kaggle SPY options EOD 2010–2023</strong> — yearly Parquet ~596 MB, IV/Greeks, sourced from OptionsDX. <a href="https://www.kaggle.com/datasets/dudesurfin/spy-options-eod-volatility-surface-2010-2023/data">Kaggle ↗</a></li>
+    </ul>
+  </article>
+
+  </div>
+</section>
+
+<section data-section aria-labelledby="apis">
+  <h2 id="apis">2 · Free APIs &amp; broker data</h2>
+  <p class="sec-note">“Free” here means an ongoing $0 tier, not a trial, unless flagged. This is the route for keeping an archive current.</p>
+  <div class="grid">
+
+  <article class="card" data-tags="api options">
+    <div class="badges"><span class="badge best">★ Best free equity API</span><span class="badge">200 calls/min</span></div>
+    <h3>Alpaca Basic</h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>US stocks/ETFs 1-min → monthly bars; options bars; crypto. No futures. Stock history back to <strong>2016</strong>; options historical data since <strong>Feb 2024</strong>.</dd>
+      <dt>Free limits</dt><dd>Account/KYC required. <strong>200 historical API calls/min</strong>; max 10,000 data points across all symbols per request (one ticker-year of regular session ≈ 98k bars ≈ 10 pages). Real-time free stock feed is IEX-only (~2.5% of volume), websocket ≤30 symbols.</dd>
+    </dl>
+    <p class="caveat"><b>Key nuance:</b> historical consolidated (SIP) bars <strong>older than 15 minutes are free</strong> — many guides simplify this to “IEX only”, which is wrong for historical bars. Requests ending inside the latest 15 minutes need the paid plan ($99/mo) or default to 15 min ago. Adjustment options: raw/split/dividend/spin-off/all; extended-hours trades included.</p>
+    <details><summary>Options caveat</summary><p>Free latest/streaming options feed is “indicative” (derived/randomised quotes, trades delayed 15 min) — not true OPRA, unusable for live/fill backtests. Forum evidence says historical option <em>bars</em> are calculated from OPRA with only the most recent 15 minutes blocked on Basic; check primary docs before relying on this. Personal/account use; no redistribution.</p></details>
+    <div class="links"><a href="https://alpaca.markets/learn/fetch-historical-data">Source: alpaca.markets ↗</a><a href="https://docs.alpaca.markets/us/v1.1/docs/historical-option-data">Options docs ↗</a><a href="https://forum.alpaca.markets/t/data-source-for-option-historical-bars/17704">Forum thread ↗</a><a href="https://tradingagentstack.com/best-free-market-data-apis/">Comparison ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api options futures">
+    <div class="badges"><span class="badge best">★ Targeted derivatives</span><span class="badge">5 calls/min</span><span class="badge">2 years</span></div>
+    <h3>Massive (formerly Polygon.io)</h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>Stocks, options, futures, currencies, indices; minute aggregates included free. Renamed from Polygon.io on 2025-10-30; legacy api.polygon.io reported still working late 2026.</dd>
+      <dt>Free limits (per asset class)</dt><dd>Basic $0, <strong>5 API calls/min</strong>, <strong>end-of-day</strong> data, <strong>2 years history</strong> (indices ~1+ year), REST only — no websocket, flat files, trades, quotes, snapshots or second aggregates. No credit card; signup/API key required. Personal/non-commercial licence.</dd>
+      <dt>Derivatives</dt><dd>Options: all US options tickers, minute aggregates free; no Greeks/IV/OI free. Futures: CME/CBOT/NYMEX/COMEX, generally available 2026-05-05 per one source; free 2 years.</dd>
+    </dl>
+    <p class="caveat"><b>Bulk maths:</b> 5 calls/min = 7,200/day run continuously, each returning many bars — fine for named contracts, painful for whole-market sweeps across thousands of option contracts. Best simple free API for targeted recent options/futures minute bars.</p>
+    <div class="links"><a href="https://fintechrankings.com/data-devtools/polygon/">Source: fintechrankings.com ↗</a><a href="https://optionsstack.com/tools/massive/">Source: optionsstack.com ↗</a><a href="https://stockmarketstack.com/tools/massive">Source: stockmarketstack.com ↗</a><a href="https://www.stashgamma.com/stock-market-api-comparison">Comparison ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api options futures">
+    <div class="badges"><span class="badge best">★ Best provenance</span><span class="badge warnb">$125 one-time credit</span></div>
+    <h3>Databento — $125 free credit</h3>
+    <dl class="kv">
+      <dt>Offer</dt><dd>New users get <strong>$125 free credits</strong>, once per team, expiring after 6 months; usable for historical usage-based data or a first subscription month. Not an ongoing free tier.</dd>
+      <dt>Coverage</dt><dd>CME Globex futures/options (history from <strong>2010-06-06</strong>), OPRA US equity options (from Apr 2013 per one source), US equities, ICE/Eurex. Schemas include OHLCV 1s/1m/hourly/daily, trades, BBO/CBBO, MBP/MBO. Continuous futures symbology available but unadjusted; timestamps UTC.</dd>
+      <dt>Pricing maths</dt><dd>Examples read Nov–Dec 2026: MNQ <code>ohlcv-1m</code> ≈ $0.20/month, $2.25/year — so $125 could theoretically buy decades/many contracts of futures 1-min OHLCV at similar pricing. For OPRA, CBBO-1m at $2/GB ($125 ≈ 62.5 GB) is far more credit-efficient than OHLCV-1m at $280/GB ($125 ≈ 0.45 GB). Always use the cost estimator first; exact ES/NQ/CL/GC and SPX/SPY/QQQ costs require the portal.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> personal-use fees included on some Standard plans; commercial use can require direct venue licences. Best “free-ish” targeted derivatives archive pull, especially futures and selected options underlyings/dates.</p>
+    <div class="links"><a href="https://desktested.com/posts/databento-options-data-pricing/">Source: desktested.com ↗</a><a href="https://stockmarketstack.com/tools/databento">Source: stockmarketstack.com ↗</a><a href="https://tradeteardown.com/guides/price-data/">Source: tradeteardown.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api">
+    <div class="badges"><span class="badge">IEX-derived</span><span class="badge">50 req/hour</span></div>
+    <h3>Tiingo</h3>
+    <dl class="kv">
+      <dt>Free limits</dt><dd>Starter: <strong>50 requests/hour, 1,000/day, 500 unique symbols/month, 1 GB/month</strong> bandwidth. Intraday is IEX-derived only (1-min history from Aug 2017 per one source; not consolidated tape). EOD history is deep. Internal/personal use.</dd>
+    </dl>
+    <p class="caveat">Usable limited IEX minute accumulation; inferior to Alpaca / HF Data Library for most purposes.</p>
+    <div class="links"><a href="https://fintechrankings.com/data-devtools/tiingo/">Source: fintechrankings.com ↗</a><a href="https://massive.com/compare/massive-vs-tiingo">Source: massive.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api">
+    <div class="badges"><span class="badge">8 credits/min</span><span class="badge">800/day</span></div>
+    <h3>Twelve Data</h3>
+    <dl class="kv">
+      <dt>Free limits</dt><dd>Basic: <strong>8 API credits/min, 800/day</strong>; <code>time_series</code> = 1 credit/symbol, up to 5,000 bars/call; intervals include 1-min; 1-min history reportedly starts 2020-02-10 (free-plan intraday depth not clearly stated in some sources). No US options/futures minute history identified.</dd>
+    </dl>
+    <p class="caveat"><b>Caveats:</b> real-time US stocks/ETFs free, but <strong>internal testing/non-display only</strong> — no commercial/production/display use. One regular-session ticker-year ≈ 20 calls, so 800 credits/day allows substantial targeted accumulation if the licence fits; 8/min pacing is the bottleneck.</p>
+    <div class="links"><a href="https://fintechrankings.com/data-devtools/twelve-data/">Source: fintechrankings.com ↗</a><a href="https://marketparquet.com/vs/twelve-data">Source: marketparquet.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api options">
+    <div class="badges"><span class="badge">Broker API</span><span class="badge warnb">Depth unverified</span></div>
+    <h3>Tradier</h3>
+    <dl class="kv">
+      <dt>Access</dt><dd>Brokerage account required; API included on the free Lite plan, $0 minimum reported. Production market data is real-time consolidated US equities/ETFs/options; sandbox delayed 15 min, no Greeks/index/streaming.</dd>
+      <dt>Limits</dt><dd>Production <strong>120 market-data requests/min</strong>, sandbox 60/min. Time &amp; sales / intraday bars down to 1-minute (1/5/15; <code>session_filter=all</code> can include pre-market from 04:00 ET). No futures.</dd>
+    </dl>
+    <p class="caveat"><b>Open question:</b> historical depth for 1-minute timesales was not established from gathered sources; expired-option availability unknown. Personal use; third-party/commercial restrictions.</p>
+    <div class="links"><a href="https://jorgai.com/blog/tradier-api-token-sandbox-pricing">Source: jorgai.com ↗</a><a href="https://algodrill.app/tradier">Source: algodrill.app ↗</a><a href="https://fincodelabs.com/en/blog/tradier-api">Source: fincodelabs.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api options futures">
+    <div class="badges"><span class="badge">Broker API</span><span class="badge warnb">Chunked requests</span></div>
+    <h3>Interactive Brokers TWS API</h3>
+    <dl class="kv">
+      <dt>Access</dt><dd>Account + TWS/Gateway required; market-data subscriptions/permissions affect real-time and some history. <code>reqHistoricalData</code> supports 1-min bars for stocks, options, futures, indices, forex.</dd>
+      <dt>Limits</dt><dd>Duration/bar-size constraints mean long 1-min history needs many chunked requests. Max 50 simultaneous open historical requests; pacing violations formally apply to bars ≤30s, docs say limits for 1-min+ are lifted, but heavy use can throttle/disconnect.</dd>
+    </dl>
+    <p class="caveat"><b>Unavailable:</b> bars ≤30s older than 6 months; <strong>expired futures &gt;2 years after expiry; expired options</strong>; tick/Time &amp; Sales &gt;3 years. Universe is currently tradable instruments — survivorship bias. Powerful if already an IBKR client; poor for expired options and long expired-futures history; not a clean bulk archive.</p>
+    <div class="links"><a href="https://interactivebrokers.github.io/tws-api/historical_limitations.html">Source: interactivebrokers.github.io ↗</a><a href="https://www.interactivebrokers.com/campus/ibkr-quant-news/ibkr-api-historical-data-how-to-download-bars-without-pacing-violations/">IBKR pacing guide ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api">
+    <div class="badges"><span class="badge">Broker API</span><span class="badge warnb">~10–35 days only</span></div>
+    <h3>Schwab Trader API (no thinkorswim API)</h3>
+    <dl class="kv">
+      <dt>Access</dt><dd>Schwab account + developer app + OAuth; access token 30 min, refresh token hard 7-day expiry (browser re-login). ~120 non-order requests/min/app in secondary sources. Replaced the TD Ameritrade API after its 2024-05-10 shutdown.</dd>
+      <dt>Coverage</dt><dd>Price history <strong>equities/ETFs only</strong> — no options/futures historical bars. Minute frequencies 1/5/10/15/30.</dd>
+    </dl>
+    <p class="caveat"><b>Depth conflict:</b> a spec-derived source says minute widths cap at 10 days of 1-min; another guide claims ~30–35 days via start/end dates. Short-window either way, and weekly reauth makes unattended accumulation painful.</p>
+    <div class="links"><a href="https://jorgai.com/blog/schwab-trader-api-explained-2026-what-replaced-the-td-ameritrade-and-thinkorswim-apis-what-an-app-can-do-in-your-account-and-the-7-day-rule">Source: jorgai.com ↗</a><a href="https://mylinedchart.com/resources/articles/schwab-chart-workflow-and-api-readiness">Source: mylinedchart.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="api futures">
+    <div class="badges"><span class="badge">Unofficial</span><span class="badge warnb">~30 days of 1-min</span></div>
+    <h3>Yahoo Finance / yfinance</h3>
+    <dl class="kv">
+      <dt>Coverage</dt><dd>Unofficial, no key/account, no published rate limit; can throttle/change; personal use. Stocks, ETFs, indices, continuous futures (ES=F/NQ=F/CL=F/GC=F), forex, crypto; some individual option contract history.</dd>
+      <dt>Limits</dt><dd><strong>1-min ≈ last 30 days, max ~7–8 days/request</strong>; 2/5/15/30/60/90-min ≈ 60 days; 1-hour ≈ 730 days; daily decades. Futures continuous series are not back-adjusted (roll jumps at expiry); equity intraday adjustment handling is inconsistent.</dd>
+    </dl>
+    <p class="caveat">Excellent for rolling accumulation harvested at least weekly/monthly; useless for deep 1-min backfill.</p>
+    <div class="links"><a href="https://www.algogp.com/platforms/yahoo-finance">Source: algogp.com ↗</a><a href="https://docs.taji.is/catalog/yahoo/">Source: docs.taji.is ↗</a><a href="https://github.com/luosangjinba/nq-backtesting/blob/main/v4/docs/planning/YFINANCE_DATA_RESEARCH.md">Research notes (GitHub) ↗</a></div>
+  </article>
+
+  </div>
+</section>
+
+<section data-section aria-labelledby="samples">
+  <h2 id="samples">3 · Samples, platforms &amp; partial-free archives</h2>
+  <p class="sec-note">Free slices of paid archives, and data you can use but not take home. Good for validation and targeted pulls.</p>
+  <div class="grid">
+
+  <article class="card" data-tags="sample api options futures">
+    <div class="badges"><span class="badge best">★ In-platform</span><span class="badge warnb">No export</span></div>
+    <h3>QuantConnect free cloud</h3>
+    <dl class="kv"><dt>Coverage</dt><dd>Free cloud backtesting/research, minute→daily (no tick/second, live trading or LEAN CLI on free). Library claims: US equities since <strong>1998</strong>, ~27,500 securities, survivorship-bias-free; US equity options OPRA since <strong>2012</strong>, ~4,000 symbols; US futures since <strong>2009</strong>, 157 liquid contracts.</dd></dl>
+    <p class="caveat">Data stays in QuantConnect's cloud; the Oct 2026 Data Use policy tightened export/caching. Best free <strong>in-platform</strong> route — not bulk accumulation.</p>
+    <div class="links"><a href="https://fintechrankings.com/data-devtools/quantconnect/">Source: fintechrankings.com ↗</a><a href="https://www.backtestscore.com/tools/quantconnect">Source: backtestscore.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample futures">
+    <div class="badges"><span class="badge">Broker platform</span><span class="badge">Minute since 2006</span></div>
+    <h3>NinjaTrader</h3>
+    <dl class="kv"><dt>Coverage</dt><dd>Historical servers: tick ≤1 year, <strong>minute since 2006</strong>, daily since 2009, market replay ≤90 days. Free simulator/platform, but real-time CME data is free only with a funded brokerage account (unfunded CME L1/L2 ~$12/$41/mo in a secondary source).</dd></dl>
+    <p class="caveat">Historical download needs a connected provider; Last price only from NinjaTrader servers, no separate bid/ask history; merge/roll policy materially affects continuous series. A common practitioner workaround for futures minute history.</p>
+    <div class="links"><a href="https://vendor-support.ninjatrader.com/s/article/How-Can-I-Learn-How-Long-NinjaTrader-s-Historical-Data-Goes-Back">Source: ninjatrader.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample options futures">
+    <div class="badges"><span class="badge">Broker platform</span><span class="badge warnb">Sources conflict</span></div>
+    <h3>TradeStation</h3>
+    <dl class="kv"><dt>Coverage</dt><dd>Bundled with a brokerage account/Analytics subscription. Sources conflict by page: minute data 10+ years in one help page; another says stocks 1-min from Jan 1991, futures 1-min from 1982 by market, options consolidated minute/daily for currently trading options + 6 months tick. API/downloader tools exist (one PyPI tool claimed ~50 continuous futures, 1-min from 2007).</dd></dl>
+    <p class="caveat">Account/funding/platform plus licence/export limits; not anonymous free.</p>
+    <div class="links"><a href="https://help.tradestation.com/09_05/eng/tradestationhelp/data_network/about_ts_data_network.htm">Source: tradestation.com ↗</a><a href="https://help.tradestation.com:443/10_00/eng/TradeStationHelp/data_network/extended_historical_data.htm">Extended history ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample">
+    <div class="badges"><span class="badge">Free sample</span><span class="badge warnb">Offer unverified</span></div>
+    <h3>FirstRate Data</h3>
+    <dl class="kv"><dt>Free slice</dt><dd>Free two-week recent sample per dataset/ticker; one source also says one year of 1-min bars for 15 named tickers incl. AAPL/SPY/SPX, no account — <strong>exact offer/URL unverified</strong>.</dd>
+    <dt>Paid archive (context)</dt><dd>Stocks/ETFs 1-min from Jan 2000, 16,337 tickers incl. 7,000+ delisted; futures 130 contracts from 2008; indices/FX/crypto/options EOD. Zipped CSV per ticker/timeframe; no raw redistribution.</dd></dl>
+    <div class="links"><a href="https://Firstratedata.com/">firstratedata.com ↗</a><a href="https://stockmarketstack.com/tools/firstrate-data">Source: stockmarketstack.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample futures">
+    <div class="badges"><span class="badge">Free sample</span></div>
+    <h3>Kibot</h3>
+    <dl class="kv"><dt>Free slice</dt><dd>Free daily EOD US stocks/ETFs, guest API daily only, most recent 3 months 1-min for IBM and OIH, most recent month tick/aggregate bid-ask for IVE and WDC, no account for samples per review.</dd>
+    <dt>Paid archive (context)</dt><dd>Minute from 1998, tick with bid/ask from Sep 2009, stocks/ETFs/futures/forex, many delisted, gzipped CSV. Missing minutes = no prints; no synthesised bars.</dd></dl>
+    <div class="links"><a href="https://www.kibot.com/about.html">kibot.com ↗</a><a href="https://stockmarketstack.com/tools/kibot">Source: stockmarketstack.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample futures">
+    <div class="badges"><span class="badge">Free sample pack</span></div>
+    <h3>MarketParquet</h3>
+    <dl class="kv"><dt>Free slice</dt><dd>No-account futures sample pack: 1-min→1-hour bars 2026-04-06 → 2026-04-10, 10 contracts incl. ES/MES/NQ/MNQ, ZIP 1.7 MB. Free account: last ~365 days daily futures; full 1-min archive is paid one-time. Continuous ratio-adjusted prices (pre-roll bars off tick grid).</dd></dl>
+    <div class="links"><a href="https://marketparquet.com/guides/free-es-mes-futures-historical-data">Source: marketparquet.com ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample options">
+    <div class="badges"><span class="badge">31 days free</span></div>
+    <h3>Marilux</h3>
+    <dl class="kv"><dt>Free slice</dt><dd>Any 31-day window of minute data free; full history paid per ticker-year; SPY minute claimed 2003-09-10 → present, adjusted, extended hours. Options EOD from 2022, one month per underlying free with account. A Kaggle sample has 12 tickers (SPY QQQ IWM DIA AAPL MSFT NVDA TSLA AMZN META GOOGL AMD), 1-min split/dividend-adjusted incl. pre/post, <strong>Nov 2026 only</strong>.</dd></dl>
+    <div class="links"><a href="https://marilux.dev/en/data/SPY">marilux.dev ↗</a><a href="https://www.kaggle.com/datasets/mollqueena/us-stocks-etfs-1-minute-and-daily-bars">Kaggle sample ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample options">
+    <div class="badges"><span class="badge">Free sample day</span></div>
+    <h3>ORATS</h3>
+    <dl class="kv"><dt>Free slice</dt><dd>One trading day of AAPL options every minute (2026-10-01, Parquet); an older intraday sample zip is also linked. Paid 1-min options from Aug 2020, ~6,000 symbols, NBBO/IV/Greeks/theoretical values, S3 lake &gt;12 TB. No free tier/trial.</dd></dl>
+    <div class="links"><a href="https://orats.com/university/historical-data">orats.com ↗</a><a href="https://orats.com/one-minute-data">One-minute data ↗</a></div>
+  </article>
+
+  <article class="card" data-tags="sample options">
+    <div class="badges"><span class="badge">Free EOD + sample</span><span class="badge warnb">Check granularity</span></div>
+    <h3>OptionsDX</h3>
+    <dl class="kv"><dt>Free slice</dt><dd>Free EOD chains + free SPY sample; minute files paid $3–$50/symbol-year, 10 underlyings incl. SPY/SPX/QQQ/VIX, SPY/SPX history 2010–2023.</dd></dl>
+    <p class="caveat">A third-party check found the sample was actually 5-minute snapshots for half a day despite a “minutely” label — verify paid granularity before buying.</p>
+  </article>
+
+  <article class="card" data-tags="sample options">
+    <div class="badges"><span class="badge">Sample files only</span></div>
+    <h3>Cboe DataShop &amp; CME DataMine</h3>
+    <ul class="plain">
+      <li><strong>Cboe DataShop</strong> — free Cboe pages give volume/put-call ratios and some index history, <strong>not</strong> historical option prices. DataShop sells OPRA EOD summaries, 1-min/n-min quote intervals (NBBO/OHLC/volume, optional IV/Greeks) and every trade from Jan 2012; free sample file per product page; no free plan/trial. <a href="https://datashop.cboe.com/option-trades">datashop.cboe.com ↗</a></li>
+      <li><strong>CME DataMine</strong> — sample files per data type; limited free historical data on CME FTP/website per its support page; paid per dataset/date range, academic discount possible. Time &amp; Sales/EOD from 1982/inception; BBO from 1999; Market Depth from 2005 (by dataset). Authoritative paid source; the free portion is samples, not a bulk minute archive. <a href="https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457319709/CME+DataMine+Support">CME support ↗</a></li>
+      <li><strong>iVolatility</strong> — no free plan; 7-day free trial on retail API plans (freemium bait, not ongoing free). US options history to 2005, intraday 1–60-min snapshots. <a href="https://stockmarketstack.com/tools/ivolatility-api">Source: stockmarketstack.com ↗</a></li>
+    </ul>
+  </article>
+
+  </div>
+</section>
+
+<section data-section aria-labelledby="avoid">
+  <h2 id="avoid">4 · Not actually free for 1-minute history</h2>
+  <p class="sec-note">These come up in every “free market data API” list. For historical minute bars, their free tiers don't deliver — don't build on them for this job.</p>
+  <div class="grid">
+    <article class="card" data-tags="avoid"><div class="badges"><span class="badge badb">No free candles</span></div><h3>Finnhub</h3><p class="kv">60 calls/min, real-time US quotes, websocket trades for 50 symbols — but <strong>historical OHLC candles/tick are premium; free returns no historical candles</strong>. Paid Basic $49.99/mo ≈ 10 yr daily/1-min. Irony: the anchor dataset claims Finnhub as its upstream. Live websocket can only be recorded going forward.</p><div class="links"><a href="https://stockmarketstack.com/tools/finnhub">Source: stockmarketstack.com ↗</a><a href="https://massive.com/compare/massive-vs-finnhub">Source: massive.com ↗</a></div></article>
+    <article class="card" data-tags="avoid"><div class="badges"><span class="badge badb">Intraday premium</span></div><h3>Alpha Vantage</h3><p class="kv">Free key: <strong>25 requests/day</strong>. Current Oct–Dec 2026 sources: intraday 1/5/15/30/60-min, adjusted daily, realtime, index and options endpoints are <strong>premium</strong>; free daily compact = latest 100 bars. Older tutorials claiming free intraday are outdated.</p><div class="links"><a href="https://alltradingtools.com/tools/alpha-vantage/">Source: alltradingtools.com ↗</a><a href="https://www.stashgamma.com/stock-market-api-comparison">Comparison ↗</a></div></article>
+    <article class="card" data-tags="avoid"><div class="badges"><span class="badge badb">1-min needs Premium+</span></div><h3>Financial Modeling Prep</h3><p class="kv">Free Basic: 250 calls/day, EOD, limited symbol list (~87 US stocks + crypto/forex examples), 5-yr history. Intraday 5/15/30/60-min starts at paid Starter; <strong>1-min needs Premium+</strong> (Dec 2026 source).</p><div class="links"><a href="https://velocityvest.app/guides/fmp">Source: velocityvest.app ↗</a></div></article>
+    <article class="card" data-tags="avoid"><div class="badges"><span class="badge badb">Demo tickers only</span></div><h3>EODHD</h3><p class="kv">Free: 20 calls/day, 1-yr EOD, <strong>no intraday</strong>. Demo token intraday covers sample tickers only (AAPL.US, TSLA.US, VTI.US, AMZN.US, BTC-USD, EUR-USD). Paid intraday is deep (US 1-min since 2004) but that's paid.</p><div class="links"><a href="https://eodhd.com/financial-apis/intraday-historical-data-api">Source: eodhd.com ↗</a><a href="https://stockmarketstack.com/tools/eodhd">Source: stockmarketstack.com ↗</a></div></article>
+    <article class="card" data-tags="avoid"><div class="badges"><span class="badge badb">EOD only</span></div><h3>Marketstack</h3><p class="kv">Free: <strong>100 requests/month</strong>, EOD only, 1-yr history, non-commercial. Sub-15-min intraday incl. 1-min needs Professional $49.99/mo.</p><div class="links"><a href="https://marketstack.com/pricing">marketstack.com/pricing ↗</a></div></article>
+    <article class="card" data-tags="avoid options"><div class="badges"><span class="badge badb">Free = EOD only</span></div><h3>ThetaData (free tier)</h3><p class="kv">Free is <strong>end-of-day US stocks/options only</strong> (from 2023-06-01 in the docs table; text elsewhere says 1 year — discrepancy noted), 1-day delay. <strong>No free intraday, Greeks, indices or streaming.</strong> Paid context: options Value ~$40/mo (1-min from 2020), Standard $80 (from 2016), Pro $160 (from 2012-06-01); OPRA incl. SPX/VIX/XSP/NDX; requires Theta Terminal running locally. Excellent paid options source — just not free minute data.</p><div class="links"><a href="https://http-docs.thetadata.us/Articles/Getting-Started/Subscriptions.html">Source: thetadata.us ↗</a><a href="https://traderecount.com/compare/historical-options-data/">Comparison ↗</a></div></article>
+    <article class="card" data-tags="avoid"><div class="badges"><span class="badge badb">No 1-minute at all</span></div><h3>Stooq</h3><p class="kv">Free bulk daily/hourly/<strong>5-minute</strong> files — not 1-minute. Hourly ~9 months, 5-min ~1 month per one source. In 2026 downloads moved behind API key/CAPTCHA/proof-of-work; scripted access is unreliable and pandas-datareader removed its Stooq reader on 2026-06-23. Personal use only.</p><div class="links"><a href="https://stockmarketstack.com/tools/stooq">Source: stockmarketstack.com ↗</a></div></article>
+    <article class="card" data-tags="avoid futures"><div class="badges"><span class="badge badb">Catalogue now premium</span></div><h3>Nasdaq Data Link (ex-Quandl)</h3><p class="kv">An Oct 2026 check found all 206 products Premium (another Sep 2026 source: 1 of 210 free); premium datasets may have free samples. <strong>WIKI stopped 2018; CHRIS continuous futures deprecated/removed from free ~2024</strong>, no free successor found.</p><div class="links"><a href="https://signal-lab.qdt.ai/datasets">Source: signal-lab.qdt.ai ↗</a><a href="https://www.reviewramble.com/tools/nasdaq">Source: reviewramble.com ↗</a></div></article>
+    <article class="card" data-tags="avoid futures"><div class="badges"><span class="badge badb">Minute needs Premier</span></div><h3>Barchart</h3><p class="kv">Free account: daily history ≤2 years. Intraday minute downloads (futures continuous/contract, 20,000-record increments) require Premier.</p><div class="links"><a href="https://www.barchart.com/futures/quotes/ESU23/price-history/historical">Source: barchart.com ↗</a></div></article>
+  </div>
+</section>
+
+<section aria-labelledby="rankings">
+  <h2 id="rankings">5 · Derivatives, ranked</h2>
+  <h3 style="margin-top:18px">Options 1-minute</h3>
+  <ol class="rank">
+    <li><b>Syncster h0d4r1</b><span>5,995 underlyings, 2.39B 1-min trade bars, 2014-06-02 → 2026-10-26, bulk Parquet. No quotes/Greeks/IV; licence/provenance unknown.</span></li>
+    <li><b>Massive Options Basic</b><span>All US options, 2 yr minute aggregates, EOD, 5 calls/min. Targeted contracts/underlyings only for practical bulk.</span></li>
+    <li><b>Alpaca</b><span>Options bars since Feb 2024, 200 calls/min, historical bars reportedly OPRA-derived with latest 15 min blocked free; latest/streaming indicative feed is not real OPRA.</span></li>
+    <li><b>Databento $125 credit</b><span>OPRA since Apr 2013; cost-estimate first. CBBO-1m likely far cheaper per GB than OHLCV-1m; targeted SPX/SPY/QQQ feasible, whole-market minute history not.</span></li>
+    <li><b>QuantConnect free cloud</b><span>OPRA minute options since 2012 inside the backtester; no bulk export.</span></li>
+    <li><b>OptionsDX</b><span>Free EOD chains + free SPY sample; minute files paid $3–$50/symbol-year, 10 underlyings, 2010–2023 for SPY/SPX.</span></li>
+    <li><b>ThetaData / ORATS / Cboe / iVolatility</b><span>Samples or EOD free only; paid tiers are the real minute sources.</span></li>
+    <li><b>DoltHub / Kaggle SPY EOD / Dubach mirrors</b><span>Valuable EOD chains/Greeks, not minute.</span></li>
+  </ol>
+  <div class="callout warn"><p><strong>Quality point:</strong> trade-only option minute OHLCV is sparse and can badly misstate executable prices. NBBO quote minute data (ThetaData paid, Databento CBBO, Cboe quote intervals, ORATS) is preferable for strategy fills.</p></div>
+
+  <h3 style="margin-top:26px">Futures 1-minute</h3>
+  <ol class="rank">
+    <li><b>Syncster h0d4r1</b><span>Continuous ES/NQ/GC/SI 1-min, 2016-05-29 → 2026-10-20, 8.0m rows. Only four roots; roll/adjustment/provenance undocumented.</span></li>
+    <li><b>Databento $125 credit</b><span>CME Globex since 2010-06-06, per-contract or continuous; OHLCV-1m very cheap for individual roots. Best provenance/quality free-ish route for ES/NQ/CL/GC.</span></li>
+    <li><b>Massive Futures Basic</b><span>CME/CBOT/NYMEX/COMEX, 2 yr minute aggregates, EOD, 5 calls/min.</span></li>
+    <li><b>Broker/platform history</b><span>TradeStation 10+ yr futures minute, NinjaTrader minute since 2006, IBKR chunked requests (expired futures only 2 yr post-expiry). Account/funding/licence/export constraints.</span></li>
+    <li><b>Kaggle TradingView-derived NQ/CL/GC</b><span>A few years of continuous 1-min, weak provenance/licence/roll documentation.</span></li>
+    <li><b>Yahoo ES=F / NQ=F / CL=F / GC=F</b><span>Last ~30 days of 1-min, 7–8 days/request; ongoing harvesting only.</span></li>
+    <li><b>HistData CFD-index proxies</b><span>Long 1-min history back to 2000 for some instruments; not CME contracts (volume/roll/session differ).</span></li>
+    <li><b>Samples</b><span>MarketParquet one week, FirstRate two weeks, Kibot limited symbols, CME DataMine samples.</span></li>
+  </ol>
+  <p class="sec-note">A source checked 2026-11-17 claimed years of 1-minute ES were not free from any source with known provenance. Syncster contradicts the practical-availability claim, but its provenance/licence remain undocumented — so the caveat stands.</p>
+</section>
+
+<section aria-labelledby="plan">
+  <h2 id="plan">A sensible accumulation stack</h2>
+  <div class="tablewrap">
+    <div class="trow"><b>1 · Seed the archive (bulk)</b><p>Download the <strong>anchor</strong> for deep equity history and <strong>Syncster h0d4r1</strong> for options + ES/NQ/GC/SI futures. Budget ~90 GB + ~67 GB and spot-validate both against a known vendor before trusting signals — unadjusted prices and current-constituent index groups will bite otherwise.</p></div>
+    <div class="trow"><b>2 · Keep equities current (API)</b><p><strong>Alpaca Basic</strong> for post-2016 consolidated minute bars at 200 calls/min (accept the 15-minute delay). It also backfills anything the bulk sets miss since 2016.</p></div>
+    <div class="trow"><b>3 · Target derivatives precisely</b><p><strong>Massive free</strong> for named option contracts / futures roots inside 2 years; spend the <strong>Databento $125 credit</strong> deliberately (cost-estimator first, CBBO-1m for options) on the CME/OPRA history you actually need.</p></div>
+    <div class="trow"><b>4 · Cross-check with a clean source</b><p><strong>HF Data Library</strong> (IEX-only, 2022+) as a documented sanity check on recent equity bars; <strong>QuantConnect</strong> free cloud to backtest minute options/futures you can't download.</p></div>
+    <div class="trow"><b>5 · Harvest the rolling windows</b><p>Schedule <strong>Yahoo</strong> pulls at least weekly if you want its continuous futures/equity 1-min before the ~30-day window rolls off.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="community">
+  <h2 id="community">What practitioners say</h2>
+  <p class="sec-note">Reddit was searched directly (r/algotrading, r/options, r/Daytrading): the web index returned no thread URLs on 2026-12-20, so none are cited rather than invented. A GitHub research file likewise reported Reddit archive access failing (HTTP 500) in Aug 2026 — its free-tier table independently corroborates the Alpaca, Massive and Databento figures above.</p>
+  <ul class="plain">
+    <li><strong>Quant Stack Exchange master list</strong> (mirror found; original URL not returned by search): much content is old/economic/FX/daily-oriented; recurring warning that intraday sources are mostly paid. <a href="https://kiwix.hashworks.net/content/quant.stackexchange.com_en_all_2026-08/questions/141/what-data-sources-are-available-online">Mirror ↗</a></li>
+    <li><strong>Elite Trader</strong> — deep free futures minute data is hard because exchange licensing restricts redistribution; NinjaTrader/TradeStation/broker feeds are the common workarounds; Databento mentioned as accessible for US futures; old fin-rus/ProRealTime/QCharts/eSignal suggestions are dated, often broken/paid. <a href="https://www.elitetrader.com/et/threads/historical-data.178415/">Thread 1 ↗</a> <a href="https://elitetrader.com/et/threads/historical-intraday-1-minute-nq-data.304351/">1-min NQ thread ↗</a> <a href="https://www.elitetrader.com/et/threads/historical-data.368225/">Thread 3 ↗</a></li>
+    <li><strong>Dec 2026 API comparisons</strong> (provider-page-checked) agree: Alpaca for free equity API accumulation, Massive for targeted minute aggregates, Databento credit for derivatives; Finnhub/Alpha Vantage/FMP/EODHD/Marketstack free tiers do not provide useful historical minute bars. Beware stale course/blog figures (e.g. “Alpaca free = 2 years”, “Polygon free = unlimited calls”). <a href="https://www.stashgamma.com/stock-market-api-comparison">stashgamma ↗</a> <a href="https://tradingagentstack.com/best-free-market-data-apis/">tradingagentstack ↗</a> <a href="https://hello-purple.com/reports/market-data-for-your-own-tool/">hello-purple ↗</a></li>
+    <li><strong>Options comparisons</strong> agree free options history sacrifices at least one of depth, universe, fields or granularity: DoltHub breadth (EOD), Kaggle/OptionsDX SPY depth (EOD), Massive minute recent, ThetaData paid for serious minute NBBO/Greeks. <a href="https://traderecount.com/compare/historical-options-data/">traderecount ↗</a> <a href="https://optionsstack.com/compare/options-data-apis/">optionsstack ↗</a> <a href="https://closebell.io/blog/free-historical-options-data/">closebell ↗</a></li>
+  </ul>
+
+  <h2>Discontinued / changed — don't trust old guides</h2>
+  <ul class="plain">
+    <li><strong>IEX Cloud</strong> retired 2024-08-31. The IEX Exchange HIST raw pcap archive is separate and remains free.</li>
+    <li><strong>Polygon.io → Massive</strong> renamed 2025-10-30; API keys/legacy domain reported still working late 2026.</li>
+    <li><strong>Nasdaq Data Link/Quandl:</strong> WIKI stopped 2018; CHRIS futures deprecated/removed from free ~2024; catalogue now mostly premium/samples.</li>
+    <li><strong>Stooq:</strong> 2026 API-key/CAPTCHA/proof-of-work changes broke many scripted downloads.</li>
+    <li><strong>TD Ameritrade API</strong> shut off 2024-05-10, replaced by Schwab Trader API; no thinkorswim API.</li>
+    <li><strong>Philipp Dubach options dataset:</strong> original host/repo offline in 2026; SPY/QQQ/IWM EOD mirrors survive.</li>
+    <li><strong>Finnhub / Alpha Vantage free intraday:</strong> older guides claim free candles/intraday; current Dec 2026 sources say premium.</li>
+    <li><strong>QuantConnect export:</strong> Data Use policy tightened Oct 2026; free in-platform data is not downloadable.</li>
+  </ul>
+
+  <h2>Open questions</h2>
+  <ul class="plain">
+    <li>Tradier 1-minute timesales historical depth; expired option contract availability.</li>
+    <li>Schwab 1-minute depth conflict: 10 days vs 30–35 days.</li>
+    <li>HF Data Library universe (1,253 vs 1,391 tickers), DOI suffix, and whether a pre-2022 PiTrading segment is actually downloadable free.</li>
+    <li>FirstRate's exact free one-year/15-ticker offer and its URL.</li>
+    <li>Syncster provenance, adjustment, survivorship beyond stated current-constituent groups, futures roll method, options expired-contract completeness, licence terms.</li>
+    <li>Anchor dataset canonical URL/owner status (user-supplied; Ashutosh53 mirror surfaced in search; not verified live).</li>
+    <li>Reddit and Nuclear Phynance/Wilmott thread URLs — index searches returned none.</li>
+    <li>Databento exact credit cost for ES/NQ/CL/GC and SPX/SPY/QQQ options requires the portal estimator.</li>
+    <li>Whether Alpaca free historical option bars are OPRA-derived on all endpoints (forum evidence: yes for bars, indicative for latest/streaming).</li>
+    <li>Kaggle TradingView-derived NQ/CL/GC exact date ranges; EQUIML universe/dates.</li>
+  </ul>
+</section>
+
+<footer class="foot">
+  <p>Sources read 20 December 2026. The two Syncster Hugging Face pages were read live; other figures come from web-index results checked against multiple independent December 2026 comparisons, linked on each card. Exact primary vendor pricing-page URLs were not returned for several vendors, so citations are the exact URLs actually observed rather than guessed vendor paths. Re-check limits before building a pipeline — free tiers change often.</p>
+</footer>
+</div>
+
+<script>
+(function(){
+  var q=document.getElementById('q'), chips=document.getElementById('chips'),
+      count=document.getElementById('count'), empty=document.getElementById('empty'),
+      cards=[].slice.call(document.querySelectorAll('.card')),
+      sections=[].slice.call(document.querySelectorAll('[data-section]')),
+      active='all';
+  function apply(){
+    var term=q.value.trim().toLowerCase(), shown=0;
+    cards.forEach(function(c){
+      var tags=(c.getAttribute('data-tags')||'').split(' ');
+      var ok=(active==='all'||tags.indexOf(active)>-1) &&
+             (!term||c.textContent.toLowerCase().indexOf(term)>-1);
+      c.classList.toggle('hidden',!ok); if(ok)shown++;
+    });
+    sections.forEach(function(s){
+      var any=s.querySelector('.card:not(.hidden)');
+      s.classList.toggle('hidden',!any);
+    });
+    empty.classList.toggle('hidden',shown>0);
+    count.textContent=shown+' of '+cards.length+' sources shown';
+  }
+  chips.addEventListener('click',function(e){
+    var b=e.target.closest('.chip'); if(!b)return;
+    active=b.getAttribute('data-f');
+    [].forEach.call(chips.children,function(c){c.setAttribute('aria-pressed',c===b?'true':'false')});
+    apply();
+  });
+  q.addEventListener('input',apply);
+  apply();
+})();
+</script>
+</body>
+</html>
