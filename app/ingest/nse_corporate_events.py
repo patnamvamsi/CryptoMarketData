@@ -14,6 +14,7 @@ Usage:
 import argparse
 import json
 import logging
+import os
 import signal
 import sys
 import time
@@ -21,7 +22,10 @@ from datetime import datetime, date
 from pathlib import Path
 
 import pandas as pd
-import yfinance as yf
+
+# yfinance runs in its own virtualenv (dependency conflict with jugaad-data); see
+# app/us_market/yahoo_fetch.py.
+from app.us_market.corporate_actions import YahooFetcher
 
 logging.basicConfig(
     level=logging.INFO,
@@ -32,8 +36,9 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # CONFIG
 # ============================================================================
-DATA_ROOT = Path("/media/vboxuser/test/NSE_Data/corporate_events")
-PROGRESS_FILE = Path("/media/vboxuser/test/NSE_Data/corporate_events_progress.json")
+DATA_ROOT = Path(os.getenv("NSE_CORP_EVENTS_DIR", "/media/vboxuser/test/NSE_Data/corporate_events"))
+PROGRESS_FILE = Path(os.getenv("NSE_CORP_EVENTS_PROGRESS",
+                               "/media/vboxuser/test/NSE_Data/corporate_events_progress.json"))
 REQUEST_DELAY = 0.3   # seconds between yfinance calls
 MAX_RETRIES = 3
 
@@ -92,36 +97,36 @@ def get_nse_symbols() -> list:
 # ============================================================================
 # FETCH CORPORATE ACTIONS
 # ============================================================================
+_FETCHER = None
+
+
 def fetch_symbol_actions(symbol: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Fetch dividends and splits for a symbol via yfinance.
     Returns (dividends_df, splits_df).
     """
     yf_symbol = f"{symbol}.NS"
+    global _FETCHER
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            tk = yf.Ticker(yf_symbol)
-            actions = tk.actions  # DataFrame with Dividends + Stock Splits columns
-
-            if actions is None or actions.empty:
+            if _FETCHER is None or _FETCHER.proc.poll() is not None:
+                _FETCHER = YahooFetcher()
+            rows = _FETCHER.fetch_raw(yf_symbol)   # [[iso_date, action, ratio, amount]]
+            if not rows:
                 return pd.DataFrame(), pd.DataFrame()
 
-            # Dividends
-            divs = actions[actions["Dividends"] > 0][["Dividends"]].copy()
-            divs = divs.reset_index()
-            divs.columns = ["ex_date", "amount"]
+            divs = pd.DataFrame([(d, a) for d, kind, _r, a in rows if kind == "dividend"],
+                                columns=["ex_date", "amount"])
             divs["symbol"] = symbol
             divs["event_type"] = "dividend"
-            divs["ex_date"] = pd.to_datetime(divs["ex_date"]).dt.tz_localize(None)
+            divs["ex_date"] = pd.to_datetime(divs["ex_date"])
 
-            # Splits
-            splits = actions[actions["Stock Splits"] > 0][["Stock Splits"]].copy()
-            splits = splits.reset_index()
-            splits.columns = ["ex_date", "ratio"]
+            splits = pd.DataFrame([(d, r) for d, kind, r, _a in rows if kind == "split"],
+                                  columns=["ex_date", "ratio"])
             splits["symbol"] = symbol
             splits["event_type"] = "split"
-            splits["ex_date"] = pd.to_datetime(splits["ex_date"]).dt.tz_localize(None)
+            splits["ex_date"] = pd.to_datetime(splits["ex_date"])
 
             return divs, splits
 

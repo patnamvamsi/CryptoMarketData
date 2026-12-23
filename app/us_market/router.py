@@ -32,6 +32,7 @@ DEFAULT_LIMIT = 5000
 
 DATASET_TABLES = {
     "equity": "us_equity_ohlcv",
+    "index": "us_equity_ohlcv",          # h0d4r1 indices (exchange 'index'), catalogued apart
     "options": "us_options_ohlcv",
     "futures_ohlcv": "us_futures_ohlcv",
     "futures_tick": "us_futures_tick",
@@ -99,12 +100,9 @@ def _query(sql: str, params: tuple, cols: str):
         rows = cur.fetchall()
         cur.close()
         return _dicts(rows, col_list)
-    except Exception as e:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
-        raise HTTPException(status_code=500, detail=f"query failed: {type(e).__name__}: {e}")
+    except Exception:
+        logger.exception("US query failed")
+        raise HTTPException(status_code=500, detail="query failed (see service log)")
     finally:
         db.put_conn(conn)
 
@@ -133,18 +131,8 @@ class IngestBody(BaseModel):
 @router.get("/health")
 def us_health():
     """Public: US data DB connectivity + catalog state."""
+    # Public endpoint: reports state only, never database coordinates or error text.
     info: Dict[str, Any] = {"status": "healthy", "service": "us-market-data"}
-    try:
-        params = db.resolve_us_db()
-        info["db"] = {
-            "host": params["host"],
-            "port": params["port"],
-            "dbname": params["dbname"],
-        }
-    except Exception as e:
-        info["status"] = "unhealthy"
-        info["db_error"] = str(e)
-        return info
     try:
         conn = db.get_conn()
         try:
@@ -165,15 +153,15 @@ def us_health():
             cur.close()
         finally:
             db.put_conn(conn)
-    except Exception as e:
+    except Exception:
+        logger.exception("US health check failed")
         info["status"] = "unhealthy"
-        info["db_error"] = f"{type(e).__name__}: {e}"
     return info
 
 
 @router.get("/symbols")
 def us_symbols(
-    dataset: str = Query("equity", description="equity | options | futures_ohlcv | futures_tick"),
+    dataset: str = Query("equity", description="equity | index | options | futures_ohlcv | futures_tick"),
     prefix: Optional[str] = Query(None, description="case-insensitive prefix filter"),
     limit: Optional[int] = Query(100, ge=1, le=5000),
     offset: int = Query(0, ge=0),
@@ -215,18 +203,17 @@ def us_symbols(
                 rows = cur.fetchall()
                 total = None
             cur.close()
-        return {
-            "dataset": dataset,
-            "symbols": [{"symbol": r[0],
-                         "first_ts": _j(r[1]), "last_ts": _j(r[2]), "rows": int(r[3])
-                         if has_catalog else None} for r in rows],
-            "count": len(rows),
-            "total": total,
-        }
+        if has_catalog:
+            symbols = [{"symbol": r[0], "first_ts": _j(r[1]), "last_ts": _j(r[2]), "rows": int(r[3])}
+                       for r in rows]
+        else:   # fallback rows carry the symbol only
+            symbols = [{"symbol": r[0], "first_ts": None, "last_ts": None, "rows": None} for r in rows]
+        return {"dataset": dataset, "symbols": symbols, "count": len(rows), "total": total}
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"symbol query failed: {e}")
+    except Exception:
+        logger.exception("US symbol query failed")
+        raise HTTPException(status_code=500, detail="symbol query failed (see service log)")
     finally:
         db.put_conn(conn)
 
@@ -239,7 +226,11 @@ def us_equity_bars(
     limit: Optional[int] = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
     order: str = Query("asc", pattern="^(asc|desc)$"),
 ):
-    """1m equity bars for a symbol (e.g. AAPL). start/end optional."""
+    """1m equity bars for a symbol (e.g. AAPL) as stored, extended hours included. start/end optional.
+
+    Each row carries its ``source``: mito0o852 and live_upsert rows are raw (as traded);
+    h0d4r1 rows are split-adjusted (through 2026-10-23). Consumers that build bars should take
+    one source per session and adjust for /us/corporate-actions (the TA engine and web server do)."""
     sym = _norm_symbol(symbol)
     t0 = _parse_ts(start, "start")
     t1 = _parse_ts(end, "end")
@@ -253,8 +244,8 @@ def us_equity_bars(
         params.append(t1)
     sql += f" ORDER BY time {'DESC' if order == 'desc' else 'ASC'} LIMIT %s"
     params.append(_clamp_limit(limit))
-    return {"symbol": sym, "interval": "1m", "count": None,
-            "bars": _query(sql, tuple(params), EQUITY_COLUMNS)}
+    bars = _query(sql, tuple(params), EQUITY_COLUMNS)
+    return {"symbol": sym, "interval": "1m", "count": len(bars), "bars": bars}
 
 
 @router.get("/equity/{symbol}/latest")
@@ -291,7 +282,7 @@ def us_equity_range(symbol: str):
         "SELECT min(time), max(time), count(*) FROM us_equity_ohlcv WHERE symbol=%s",
         (sym,), "first_ts,last_ts,rows",
     )
-    if not rows:
+    if not rows or not rows[0]["rows"]:
         raise HTTPException(status_code=404, detail=f"no data for symbol {sym}")
     return {"symbol": sym, "first_ts": rows[0]["first_ts"], "last_ts": rows[0]["last_ts"],
             "rows": int(rows[0]["rows"]), "source": "scan"}
@@ -322,8 +313,8 @@ def us_options_bars(
         params.append(t1)
     if expiry:
         e = _parse_ts(expiry, "expiry")
-        sql += " AND date(expiry)=date(%s)"
-        params.append(e)
+        sql += " AND expiry = %s::date"
+        params.append(e.date())
     if right:
         sql += ' AND "right"=%s'
         params.append(right.upper())
@@ -332,7 +323,8 @@ def us_options_bars(
         params.append(strike)
     sql += f" ORDER BY time {'DESC' if order == 'desc' else 'ASC'} LIMIT %s"
     params.append(_clamp_limit(limit))
-    return {"symbol": sym, "count": None, "bars": _query(sql, tuple(params), OPTION_COLUMNS)}
+    bars = _query(sql, tuple(params), OPTION_COLUMNS)
+    return {"symbol": sym, "count": len(bars), "bars": bars}
 
 
 @router.get("/futures/{symbol}")
@@ -382,14 +374,18 @@ def us_equity_ingest(symbol: str, body: IngestBody):
         return {"symbol": sym, "received": 0, "inserted": 0, "skipped_existing": 0,
                 "dry_run": body.dry_run}
 
-    times = [p[0] for p in parsed]
+    unique = list({p[0]: p for p in parsed}.values())      # last bar wins within one request
+    times = [p[0] for p in unique]
     conn = db.get_conn()
     try:
         cur = conn.cursor()
+        # Serialise ingests of one symbol: the existence check and the insert are one unit
+        # (there is no unique constraint on (symbol, time) to fall back on).
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('us_equity_ingest:' || %s))", (sym,))
         cur.execute("SELECT time FROM us_equity_ohlcv WHERE symbol=%s AND time = ANY(%s)",
                     (sym, times))
         existing = {r[0] for r in cur.fetchall()}
-        to_insert = [p for p in parsed if p[0] not in existing]
+        to_insert = [p for p in unique if p[0] not in existing]
         if not body.dry_run and to_insert:
             cur.executemany(
                 "INSERT INTO us_equity_ohlcv "
@@ -398,6 +394,14 @@ def us_equity_ingest(symbol: str, body: IngestBody):
                 "VALUES (%s,'us_equity',%s,'1m',%s,%s,%s,%s,%s,%s,%s,%s)",
                 [(t, sym, o, h, l, c, v, qv, tr, src) for (t, o, h, l, c, v, qv, tr, src) in to_insert],
             )
+            new_times = [p[0] for p in to_insert]
+            cur.execute(
+                "INSERT INTO us_symbol_catalog (dataset, symbol, first_ts, last_ts, rows) "
+                "VALUES ('equity', %s, %s, %s, %s) ON CONFLICT (dataset, symbol) DO UPDATE SET "
+                "first_ts = LEAST(us_symbol_catalog.first_ts, EXCLUDED.first_ts), "
+                "last_ts = GREATEST(us_symbol_catalog.last_ts, EXCLUDED.last_ts), "
+                "rows = us_symbol_catalog.rows + EXCLUDED.rows",
+                (sym, min(new_times), max(new_times), len(new_times)))
             conn.commit()
         else:
             conn.rollback()
@@ -406,16 +410,53 @@ def us_equity_ingest(symbol: str, body: IngestBody):
             "symbol": sym,
             "received": len(parsed),
             "inserted": 0 if body.dry_run else len(to_insert),
-            "skipped_existing": len(parsed) - len(to_insert),
+            "skipped_existing": len(unique) - len(to_insert),
+            "duplicates_in_request": len(parsed) - len(unique),
             "dry_run": body.dry_run,
         }
     except HTTPException:
         raise
-    except Exception as e:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
-        raise HTTPException(status_code=500, detail=f"ingest failed: {type(e).__name__}: {e}")
+    except Exception:
+        logger.exception("US ingest failed for %s", sym)
+        raise HTTPException(status_code=500, detail="ingest failed (see service log)")
     finally:
         db.put_conn(conn)
+
+
+# ---------------------------------------------------------------- seed and corporate actions
+
+@router.get("/seed/status")
+def us_seed_status():
+    """Clean-install seed progress per source, catalog sizes, corporate-action coverage."""
+    from app.us_market import seed
+    try:
+        return seed.status()
+    except Exception:
+        logger.exception("US seed status failed")
+        raise HTTPException(status_code=500, detail="seed status unavailable (run the schema step first?)")
+
+
+@router.post("/seed/run")
+def us_seed_run(prune: bool = False, corporate_actions: bool = True):
+    """Start the clean-install seed (schema, downloads, loads, indexes, corporate actions) in the
+    background. Idempotent: finished files are skipped; a second concurrent run is refused."""
+    from app.us_market import seed
+    started = seed.start_background(prune=prune, corporate_actions=corporate_actions)
+    return {"started": started, "detail": "running" if started else "a seed run is already active in this process"}
+
+
+@router.get("/corporate-actions/{symbol}")
+def us_corporate_actions(symbol: str):
+    """Splits and dividends for a symbol (Yahoo via yfinance; empty for delisted symbols)."""
+    sym = _norm_symbol(symbol)
+    with db.conn_ctx() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT ex_date, action, ratio, amount, source FROM us_corporate_actions WHERE symbol = %s "
+                    "ORDER BY ex_date", (sym,))
+        rows = cur.fetchall()
+        cur.execute("SELECT fetched_at, status FROM us_corporate_actions_fetch WHERE symbol = %s", (sym,))
+        fetched = cur.fetchone()
+    return {"symbol": sym,
+            "fetched_at": _j(fetched[0]) if fetched else None, "status": fetched[1] if fetched else "never",
+            "actions": [{"ex_date": r[0].isoformat(), "action": r[1], "ratio": _j(r[2]), "amount": _j(r[3]),
+                         "source": r[4]} for r in rows]}

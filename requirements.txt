@@ -54,3 +54,5 @@ onetimepass>=1.0.1
 pyotp>=2.9.0
 pyarrow>=14.0.0
 playwright>=1.45.0
+# US seed downloads (Hugging Face datasets at pinned revisions)
+huggingface_hub>=0.25,<0.27

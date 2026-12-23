@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import concurrent
 import time
 from multiprocessing import Process
@@ -6,6 +7,7 @@ from multiprocessing import Process
 from fastapi import FastAPI, status, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import text
 from kiteconnect import KiteConnect
 
@@ -1197,6 +1199,50 @@ def _patched_app_startup():
         logger.info("FII/DII daily update scheduled at 17:00 IST Mon-Fri")
     except Exception as e:
         logger.warning(f"Could not schedule FII/DII daily update: {e}")
+
+    _start_us_market_jobs()
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _start_us_market_jobs():
+    """US tables: schema check, optional clean-install seed, weekly corporate actions.
+
+    US_SEED_ON_STARTUP=true       run the seed (downloads + loads, days on a clean install) in
+                                  the background; finished files are skipped, so it is safe
+                                  to leave on
+    US_CORP_ACTIONS_REFRESH=true  refresh US splits/dividends from Yahoo, Saturdays 06:00 UTC
+    """
+    def _bootstrap():
+        try:
+            from app.us_market import seed
+            seed.apply_us_schema()
+            if _env_flag("US_SEED_ON_STARTUP", False):
+                started = seed.start_background(prune=_env_flag("US_SEED_PRUNE", False))
+                logger.info("US seed on startup: %s", "started" if started else "already running")
+        except Exception as e:
+            logger.warning(f"US market schema/seed bootstrap skipped: {e}")
+
+    threading.Thread(target=_bootstrap, name="USMarketBootstrap", daemon=True).start()
+
+    if _env_flag("US_CORP_ACTIONS_REFRESH", True):
+        try:
+            from app.us_market.corporate_actions import refresh as _us_corp_refresh
+            us_corp_scheduler = BackgroundScheduler(timezone="UTC")
+            us_corp_scheduler.add_job(
+                lambda: _us_corp_refresh(max_age_days=6),
+                CronTrigger(day_of_week='sat', hour=6, minute=0, timezone="UTC"),
+                id='us_corporate_actions_weekly',
+                name='US corporate actions weekly refresh',
+                replace_existing=True,
+            )
+            us_corp_scheduler.start()
+            logger.info("US corporate actions refresh scheduled Saturdays 06:00 UTC")
+        except Exception as e:
+            logger.warning(f"Could not schedule US corporate actions refresh: {e}")
+
 
 # Replace the startup event
 app.on_event('startup')(lambda: None)  # clear original

@@ -1,0 +1,4 @@
+# yfinance lives in its own virtualenv (/opt/yf): it needs beautifulsoup4>=4.11.1 and
+# websockets>=13, which conflict with jugaad-data's beautifulsoup4==4.9.3 and websockets==12.0
+# in requirements.txt. Used through app/us_market/yahoo_fetch.py (a subprocess).
+yfinance==1.9.0

@@ -70,7 +70,69 @@ CREATE_TABLE_STATEMENTS: dict[str, str] = {
             quote_volume       NUMERIC,
             trades             INTEGER,
             taker_buy_base_vol NUMERIC,
-            taker_buy_quote_vol NUMERIC
+            taker_buy_quote_vol NUMERIC,
+            source             TEXT DEFAULT 'mito0o852'
+        )
+    """,
+
+    # Symbol coverage per US dataset (equity | index | options | futures_ohlcv | futures_tick),
+    # maintained by the seed loader and the ingest hook so the API never scans the hypertables.
+    "us_symbol_catalog": """
+        CREATE TABLE IF NOT EXISTS us_symbol_catalog (
+            dataset  TEXT        NOT NULL,
+            symbol   TEXT        NOT NULL,
+            first_ts TIMESTAMPTZ,
+            last_ts  TIMESTAMPTZ,
+            rows     BIGINT      NOT NULL DEFAULT 0,
+            PRIMARY KEY (dataset, symbol)
+        )
+    """,
+
+    # US splits and dividends (Yahoo Finance via yfinance). ratio = new shares per old share
+    # for splits (4 = 4-for-1; 0.1 = 1-for-10 reverse); amount = cash per share for dividends.
+    "us_corporate_actions": """
+        CREATE TABLE IF NOT EXISTS us_corporate_actions (
+            symbol      TEXT        NOT NULL,
+            ex_date     DATE        NOT NULL,
+            action      TEXT        NOT NULL CHECK (action IN ('split', 'dividend')),
+            ratio       NUMERIC,
+            amount      NUMERIC,
+            source      TEXT        NOT NULL DEFAULT 'yahoo',
+            fetched_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (symbol, ex_date, action)
+        )
+    """,
+
+    # Last corporate-action fetch per symbol (resumable refresh; status ok | empty | error).
+    "us_corporate_actions_fetch": """
+        CREATE TABLE IF NOT EXISTS us_corporate_actions_fetch (
+            symbol     TEXT        PRIMARY KEY,
+            fetched_at TIMESTAMPTZ NOT NULL,
+            status     TEXT        NOT NULL,
+            n_actions  INTEGER     NOT NULL DEFAULT 0,
+            error      TEXT
+        )
+    """,
+
+    # Seed files loaded, written in the same transaction as their rows (exactly once).
+    "us_seed_files": """
+        CREATE TABLE IF NOT EXISTS us_seed_files (
+            source     TEXT        NOT NULL,
+            path       TEXT        NOT NULL,
+            category   TEXT        NOT NULL,
+            rows       BIGINT      NOT NULL,
+            loaded_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            note       TEXT,
+            PRIMARY KEY (source, path)
+        )
+    """,
+
+    # Seed file listing per source at its pinned revision (resumes and status need no network).
+    "us_seed_manifest": """
+        CREATE TABLE IF NOT EXISTS us_seed_manifest (
+            source TEXT NOT NULL,
+            path   TEXT NOT NULL,
+            PRIMARY KEY (source, path)
         )
     """,
 
@@ -374,6 +436,9 @@ INDEX_STATEMENTS: dict[str, list[str]] = {
     "us_futures_tick": [
         "CREATE INDEX IF NOT EXISTS idx_us_futures_tick_symbol_time ON us_futures_tick (symbol, time DESC)",
     ],
+    "us_corporate_actions": [
+        "CREATE INDEX IF NOT EXISTS idx_us_corp_actions_symbol ON us_corporate_actions (symbol, ex_date)",
+    ],
     "crypto_perp_aggtrades": [
         "CREATE INDEX IF NOT EXISTS idx_perp_aggtrades_symbol_time ON crypto_perp_aggtrades (symbol, time DESC)",
     ],
@@ -636,7 +701,7 @@ def _exec(cur, sql: str, label: str) -> None:
             raise
 
 
-def apply_schema(conn, tables: Optional[list] = None) -> None:
+def apply_schema(conn, tables: Optional[list] = None, indexes: bool = True) -> None:
     """
     Apply CREATE TABLE, hypertable, and index DDL for the given tables.
     If tables=None, apply everything in CREATE_TABLE_STATEMENTS.
@@ -648,30 +713,44 @@ def apply_schema(conn, tables: Optional[list] = None) -> None:
 
     with conn.cursor() as cur:
         for table in tables:
-            # 1. Create table
-            if table in CREATE_TABLE_STATEMENTS:
-                log.info("Creating table: %s", table)
-                _exec(cur, CREATE_TABLE_STATEMENTS[table], f"CREATE TABLE {table}")
+            _apply_table(conn, cur, table, indexes)
+        # Additive ALTERs: bring tables created by older versions up to date.
+        for stmt in ALTER_STATEMENTS:
+            if not any(f" {t} " in f" {stmt} " for t in tables):
+                continue
+            try:
+                _exec(cur, stmt, "ALTER")
                 conn.commit()
-
-            # 2. Hypertable
-            if table in HYPERTABLE_STATEMENTS:
-                log.info("Creating hypertable: %s", table)
-                try:
-                    _exec(cur, HYPERTABLE_STATEMENTS[table], f"create_hypertable {table}")
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
-
-            # 3. Indexes
-            for idx_sql in INDEX_STATEMENTS.get(table, []):
-                try:
-                    _exec(cur, idx_sql, f"INDEX on {table}")
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
+            except Exception:
+                conn.rollback()
 
     log.info("apply_schema complete for: %s", tables)
+
+
+def _apply_table(conn, cur, table: str, indexes: bool = True) -> None:
+    """CREATE TABLE, hypertable and (unless indexes=False) index DDL for one table."""
+    # 1. Create table
+    if table in CREATE_TABLE_STATEMENTS:
+        log.info("Creating table: %s", table)
+        _exec(cur, CREATE_TABLE_STATEMENTS[table], f"CREATE TABLE {table}")
+        conn.commit()
+
+    # 2. Hypertable
+    if table in HYPERTABLE_STATEMENTS:
+        log.info("Creating hypertable: %s", table)
+        try:
+            _exec(cur, HYPERTABLE_STATEMENTS[table], f"create_hypertable {table}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+
+    # 3. Indexes
+    for idx_sql in (INDEX_STATEMENTS.get(table, []) if indexes else []):
+        try:
+            _exec(cur, idx_sql, f"INDEX on {table}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
 
 
 def apply_compression(conn, tables: Optional[list] = None) -> None:
