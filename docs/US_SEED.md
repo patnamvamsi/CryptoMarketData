@@ -1,13 +1,13 @@
 # US market data: clean install and seeding
 
 The US tables (`us_equity_ohlcv`, `us_options_ohlcv`, `us_futures_ohlcv`, `us_futures_tick`,
-`crypto_perp_aggtrades`) are seeded from two Hugging Face datasets at pinned revisions, so a
+`crypto_perp_aggtrades`, `us_rates`) are seeded from two Hugging Face datasets at pinned revisions, so a
 clean install loads exactly what this service was built and checked on.
 
 | Source | Repo @ revision | What | Size |
 |---|---|---|---|
 | mito0o852 | `mito0o852/OHLCV-1m` @ `77632844…` | 411 monthly files, US equities 1m, 1992-01 to 2026-03, raw prices | ~88 GB |
-| h0d4r1 | `h0d4r1/historical-market-data` @ `b753968d…` | stocks, indices, options, futures 1m, futures ticks, crypto perp aggTrades | ~72 GB used |
+| h0d4r1 | `h0d4r1/historical-market-data` @ `b753968d…` | daily rates (`fed_rate`), stocks, indices, options, futures 1m, futures ticks, crypto perp aggTrades | ~72 GB used |
 
 Code: `app/us_market/seed.py` (CLI and background runner), `app/us_market/corporate_actions.py`.
 
@@ -30,9 +30,14 @@ month later on, plus 37,482 h0d4r1 files. Every step can be stopped and re-run.
 
 ## Rules the loader enforces
 
+- **Rates.** `us_rates` holds h0d4r1's six daily `fed_rate` series in percent, keyed by file
+  name: US3M (3-month T-bill; the engine credits idle futures collateral with it), FEDFUNDS,
+  US2Y, US10Y, US30Y, US10Y2Y. 1989-12 to 2026-10.
+- **New categories.** A stored file listing that lacks a category added later is listed again
+  (adds only), so upgrading the service picks up new files on the next run.
 - **Exactly once.** A file's rows, its catalog update and its `us_seed_files` row commit in one
   transaction. A crash never leaves half a file; a re-run skips finished files.
-- **Order.** All mito0o852 months, then h0d4r1 futures, indices, stocks, options, ticks,
+- **Order.** All mito0o852 months, then h0d4r1 rates, futures, indices, stocks, options, ticks,
   aggTrades. h0d4r1 stocks refuse to start until every mito month is loaded.
 - **Overlap.** h0d4r1 stock minutes are inserted only where no bar exists for (symbol, minute):
   mito0o852 wins, the rule the original dedup applied.
