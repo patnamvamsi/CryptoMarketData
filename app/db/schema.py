@@ -74,6 +74,61 @@ CREATE_TABLE_STATEMENTS: dict[str, str] = {
         )
     """,
 
+    # US options 1-minute OHLCV (h0d4r1 seed) — underlying + contract identity
+    "us_options_ohlcv": """
+        CREATE TABLE IF NOT EXISTS us_options_ohlcv (
+            time    TIMESTAMPTZ NOT NULL,
+            exchange TEXT       NOT NULL,   -- 'us_option'
+            symbol  TEXT        NOT NULL,   -- underlying ticker
+            interval TEXT       NOT NULL,   -- '1m'
+            expiry  DATE,
+            "right" TEXT,                  -- 'C' / 'P'
+            strike  NUMERIC,
+            open    NUMERIC, high NUMERIC, low NUMERIC, close NUMERIC, volume NUMERIC,
+            source  TEXT
+        )
+    """,
+
+    # US futures (ES/GC/NQ/SI) 1-minute OHLCV (h0d4r1 seed)
+    "us_futures_ohlcv": """
+        CREATE TABLE IF NOT EXISTS us_futures_ohlcv (
+            time    TIMESTAMPTZ NOT NULL,
+            exchange TEXT       NOT NULL,   -- 'us_futures'
+            symbol  TEXT        NOT NULL,   -- ES/GC/NQ/SI
+            interval TEXT       NOT NULL,   -- '1m'
+            open    NUMERIC, high NUMERIC, low NUMERIC, close NUMERIC, volume NUMERIC,
+            source  TEXT
+        )
+    """,
+
+    # US futures tick data (h0d4r1 seed)
+    "us_futures_tick": """
+        CREATE TABLE IF NOT EXISTS us_futures_tick (
+            time    TIMESTAMPTZ NOT NULL,
+            exchange TEXT       NOT NULL,   -- 'us_futures'
+            symbol  TEXT        NOT NULL,
+            price   NUMERIC,
+            volume  NUMERIC,
+            ask     NUMERIC,
+            source  TEXT
+        )
+    """,
+
+    # Crypto perpetual aggtrades (h0d4r1 seed) — trade-level grain
+    "crypto_perp_aggtrades": """
+        CREATE TABLE IF NOT EXISTS crypto_perp_aggtrades (
+            time           TIMESTAMPTZ NOT NULL,  -- transact_time (epoch ms)
+            symbol         TEXT        NOT NULL,  -- e.g. BTCUSDT
+            agg_trade_id   BIGINT,
+            price          NUMERIC,
+            quantity       NUMERIC,
+            first_trade_id BIGINT,
+            last_trade_id  BIGINT,
+            is_buyer_maker BOOLEAN,
+            source         TEXT
+        )
+    """,
+
     "corporate_events": """
         CREATE TABLE IF NOT EXISTS corporate_events (
             ex_date            DATE    NOT NULL,
@@ -217,6 +272,34 @@ HYPERTABLE_STATEMENTS: dict[str, str] = {
             if_not_exists       => TRUE
         )
     """,
+    "us_options_ohlcv": """
+        SELECT create_hypertable(
+            'us_options_ohlcv', 'time',
+            chunk_time_interval => INTERVAL '1 week',
+            if_not_exists       => TRUE
+        )
+    """,
+    "us_futures_ohlcv": """
+        SELECT create_hypertable(
+            'us_futures_ohlcv', 'time',
+            chunk_time_interval => INTERVAL '1 week',
+            if_not_exists       => TRUE
+        )
+    """,
+    "us_futures_tick": """
+        SELECT create_hypertable(
+            'us_futures_tick', 'time',
+            chunk_time_interval => INTERVAL '1 week',
+            if_not_exists       => TRUE
+        )
+    """,
+    "crypto_perp_aggtrades": """
+        SELECT create_hypertable(
+            'crypto_perp_aggtrades', 'time',
+            chunk_time_interval => INTERVAL '1 week',
+            if_not_exists       => TRUE
+        )
+    """,
     "corporate_events": """
         SELECT create_hypertable(
             'corporate_events', 'ex_date',
@@ -280,6 +363,19 @@ INDEX_STATEMENTS: dict[str, list[str]] = {
     "us_equity_ohlcv": [
         "CREATE INDEX IF NOT EXISTS idx_us_equity_ohlcv_symbol_time ON us_equity_ohlcv (symbol, time DESC)",
         "CREATE INDEX IF NOT EXISTS idx_us_equity_ohlcv_exchange_symbol ON us_equity_ohlcv (exchange, symbol, time DESC)",
+    ],
+    "us_options_ohlcv": [
+        "CREATE INDEX IF NOT EXISTS idx_us_options_symbol_time ON us_options_ohlcv (symbol, time DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_us_options_chain ON us_options_ohlcv (symbol, expiry, \"right\", strike)",
+    ],
+    "us_futures_ohlcv": [
+        "CREATE INDEX IF NOT EXISTS idx_us_futures_symbol_time ON us_futures_ohlcv (symbol, time DESC)",
+    ],
+    "us_futures_tick": [
+        "CREATE INDEX IF NOT EXISTS idx_us_futures_tick_symbol_time ON us_futures_tick (symbol, time DESC)",
+    ],
+    "crypto_perp_aggtrades": [
+        "CREATE INDEX IF NOT EXISTS idx_perp_aggtrades_symbol_time ON crypto_perp_aggtrades (symbol, time DESC)",
     ],
     "zerodha_ohlcv": [
         "CREATE INDEX IF NOT EXISTS idx_zerodha_ohlcv_symbol_time ON zerodha_ohlcv (symbol, time DESC)",
@@ -348,6 +444,46 @@ COMPRESSION_STATEMENTS: dict[str, list[str]] = {
         )
         """,
         "SELECT add_compression_policy('us_equity_ohlcv', INTERVAL '7 days', if_not_exists => TRUE)",
+    ],
+    "us_options_ohlcv": [
+        """
+        ALTER TABLE us_options_ohlcv SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'symbol',
+            timescaledb.compress_orderby   = 'time DESC'
+        )
+        """,
+        "SELECT add_compression_policy('us_options_ohlcv', INTERVAL '7 days', if_not_exists => TRUE)",
+    ],
+    "us_futures_ohlcv": [
+        """
+        ALTER TABLE us_futures_ohlcv SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'symbol',
+            timescaledb.compress_orderby   = 'time DESC'
+        )
+        """,
+        "SELECT add_compression_policy('us_futures_ohlcv', INTERVAL '7 days', if_not_exists => TRUE)",
+    ],
+    "us_futures_tick": [
+        """
+        ALTER TABLE us_futures_tick SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'symbol',
+            timescaledb.compress_orderby   = 'time DESC'
+        )
+        """,
+        "SELECT add_compression_policy('us_futures_tick', INTERVAL '7 days', if_not_exists => TRUE)",
+    ],
+    "crypto_perp_aggtrades": [
+        """
+        ALTER TABLE crypto_perp_aggtrades SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'symbol',
+            timescaledb.compress_orderby   = 'time DESC'
+        )
+        """,
+        "SELECT add_compression_policy('crypto_perp_aggtrades', INTERVAL '7 days', if_not_exists => TRUE)",
     ],
     "zerodha_ohlcv": [
         """
@@ -465,6 +601,16 @@ COMPRESSION_STATEMENTS: dict[str, list[str]] = {
         "SELECT add_compression_policy('nse_index_daily', INTERVAL '3 months', if_not_exists => TRUE)",
     ],
 }
+
+# ---------------------------------------------------------------------------
+# Additive ALTERs on existing tables (idempotent — constant defaults do not
+# rewrite existing rows, PG11+)
+# ---------------------------------------------------------------------------
+ALTER_STATEMENTS: list[str] = [
+    # Multi-feed tag for us_equity_ohlcv: existing mito0o852 rows read as the
+    # default; h0d4r1 stock rows insert source='h0d4r1', index rows 'index' exchange.
+    "ALTER TABLE us_equity_ohlcv ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'mito0o852'",
+]
 
 # ---------------------------------------------------------------------------
 # Apply helpers

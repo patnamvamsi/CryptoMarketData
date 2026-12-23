@@ -43,9 +43,17 @@ app.add_middleware(
 )
 try:
     from shared.auth import APIKeyMiddleware
-    app.add_middleware(APIKeyMiddleware, extra_public=("/zerodha/callback",))
+    app.add_middleware(APIKeyMiddleware, extra_public=("/zerodha/callback", "/us/health"))
 except Exception as _auth_err:
     logger.warning("API key middleware not loaded: %s", _auth_err)
+
+# US market data router (equity/options/futures - canonical market_data DB)
+try:
+    from app.us_market.router import router as us_router
+    app.include_router(us_router)
+    logger.info("US market data router mounted at /us")
+except Exception as _us_err:
+    logger.error("Failed to mount US market router: %s", _us_err)
 
 session_pool = c.get_session_pool()
 initilaise_topics()
