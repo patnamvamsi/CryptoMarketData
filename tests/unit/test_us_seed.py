@@ -21,6 +21,7 @@ from app.us_market import seed
     ("data/indices/1m/SPX500USD.parquet", seed.H0D4R1, "indices"),
     ("data/options/1m/A/2026.parquet", seed.H0D4R1, "options"),
     ("data/futures/1m/ES.parquet", seed.H0D4R1, "futures1m"),
+    ("data/fed_rate/daily/US3M.parquet", seed.H0D4R1, "rates"),
     ("data/futures/tick/ES/ES_tick_20260830_20260901.parquet", seed.H0D4R1, "tick"),
     ("data/futures/crypto_perp_aggtrades/ETHUSDT/ETHUSDT_aggtrades_2025-12-16.parquet", seed.H0D4R1, "aggtrades"),
 ])
@@ -220,6 +221,68 @@ def test_resolve_raises_without_credentials(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------- schema
+
+def test_frames_take_rate_symbol_from_file_name(tmp_path):
+    rel = "data/fed_rate/daily/US3M.parquet"
+    path = _write(tmp_path, rel, pa.table({
+        "open": [5.2], "high": [5.2], "low": [5.2], "close": [5.21], "volume": [0.0],
+        "ts": [pd.Timestamp("2024-03-11 13:30", tz="UTC")]}))
+    cat = seed.category_of(seed.H0D4R1, rel)
+    df = next(seed._frames(path, cat))
+    assert list(df.columns) == ["time", "symbol", "close", "source"]
+    assert df.iloc[0]["symbol"] == "US3M" and df.iloc[0]["close"] == 5.21
+    assert cat.gap_fill and cat.table == "us_rates"     # duplicate dates in the file are dropped
+
+
+class _Cur:
+    def __init__(self, rows):
+        self.rows, self.inserted = rows, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        pass
+
+    def fetchall(self):
+        return [(p,) for p in self.rows]
+
+
+class _Conn:
+    def __init__(self, rows):
+        self.cur = _Cur(rows)
+
+    def cursor(self):
+        return self.cur
+
+    def commit(self):
+        pass
+
+
+def test_manifest_relisted_when_a_category_is_missing(monkeypatch):
+    """A stored listing from before the rates category existed must be listed again."""
+    old = ["data/futures/1m/ES.parquet", "data/stocks/1m/A/AAPL.parquet"]
+    listed = old + ["data/fed_rate/daily/US3M.parquet"]
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub.HfApi, "list_repo_files", lambda self, *a, **k: listed)
+    import psycopg2.extras
+    monkeypatch.setattr(psycopg2.extras, "execute_values", lambda cur, sql, rows: cur.inserted.extend(rows))
+    conn = _Conn(old)
+    out = seed.list_files(conn, seed.H0D4R1)
+    assert "data/fed_rate/daily/US3M.parquet" in out and set(old) <= set(out)
+    assert ("h0d4r1", "data/fed_rate/daily/US3M.parquet") in conn.cur.inserted
+
+
+def test_manifest_used_as_is_when_every_category_is_present(monkeypatch):
+    stored = [c.prefix + "X.parquet" for c in seed.H0D4R1.categories]
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub.HfApi, "list_repo_files",
+                        lambda self, *a, **k: pytest.fail("must not list the Hub"))
+    assert set(seed.list_files(_Conn(stored), seed.H0D4R1)) == set(stored)
+
 
 def test_schema_has_seed_tables_and_source_column():
     from app.db import schema

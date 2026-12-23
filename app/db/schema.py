@@ -127,6 +127,18 @@ CREATE_TABLE_STATEMENTS: dict[str, str] = {
         )
     """,
 
+    # Daily US rates in percent (h0d4r1 fed_rate: US3M = 3-month T-bill, FEDFUNDS, US2Y, US10Y,
+    # US30Y, US10Y2Y). The backtest engine credits idle futures collateral with US3M.
+    "us_rates": """
+        CREATE TABLE IF NOT EXISTS us_rates (
+            time   TIMESTAMPTZ NOT NULL,
+            symbol TEXT        NOT NULL,
+            close  NUMERIC,
+            source TEXT,
+            PRIMARY KEY (symbol, time)
+        )
+    """,
+
     # Seed file listing per source at its pinned revision (resumes and status need no network).
     "us_seed_manifest": """
         CREATE TABLE IF NOT EXISTS us_seed_manifest (

@@ -52,7 +52,7 @@ BATCH_ROWS = 200_000
 LOCK_KEY = 0x55535345          # pg advisory lock: one seed run at a time
 US_TABLES = ["us_equity_ohlcv", "us_options_ohlcv", "us_futures_ohlcv", "us_futures_tick",
              "crypto_perp_aggtrades", "us_symbol_catalog", "us_corporate_actions",
-             "us_corporate_actions_fetch", "us_seed_files", "us_seed_manifest"]
+             "us_corporate_actions_fetch", "us_seed_files", "us_seed_manifest", "us_rates"]
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,7 @@ class Category:
     constants: dict
     dataset: Optional[str]           # us_symbol_catalog dataset (None: not catalogued)
     gap_fill: bool = False           # insert only (symbol, time) pairs not already present
+    symbol_from_file: bool = False   # symbol = file name stem (fed_rate/daily/US3M.parquet -> US3M)
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,11 @@ MITO = Source(
 H0 = "h0d4r1"
 H0D4R1 = Source(
     H0, "h0d4r1/historical-market-data", "b753968d50ce4284f79aa29dc962ca0adfd98c1a",
-    (Category("futures1m", "data/futures/1m/", "us_futures_ohlcv",
+    (Category("rates", "data/fed_rate/daily/", "us_rates",
+              ("time", "symbol", "close", "source"),
+              {"time": "ts", "close": "close"},
+              {"source": H0}, "rates", gap_fill=True, symbol_from_file=True),
+     Category("futures1m", "data/futures/1m/", "us_futures_ohlcv",
               ("time", "exchange", "symbol", "interval") + _OHLCV + ("source",),
               {"time": "ts", "symbol": "symbol", **{c: c for c in _OHLCV}},
               {"exchange": "us_futures", "interval": "1m", "source": H0}, "futures_ohlcv"),
@@ -115,7 +120,8 @@ H0D4R1 = Source(
                "first_trade_id": "first_trade_id", "last_trade_id": "last_trade_id",
                "is_buyer_maker": "is_buyer_maker"},
               {"source": H0}, None)),
-    r"^data/(stocks/1m|indices/1m|options/1m|futures/1m|futures/tick|futures/crypto_perp_aggtrades)/.*\.parquet$")
+    r"^data/(fed_rate/daily|stocks/1m|indices/1m|options/1m|futures/1m|futures/tick|"
+    r"futures/crypto_perp_aggtrades)/.*\.parquet$")
 SOURCES: Dict[str, Source] = {MITO.name: MITO, H0D4R1.name: H0D4R1}
 
 
@@ -144,8 +150,11 @@ def list_files(conn, source: Source, seed_dir: str = None, refresh: bool = False
     with conn.cursor() as cur:
         cur.execute("SELECT path FROM us_seed_manifest WHERE source = %s", (source.name,))
         stored = [r[0] for r in cur.fetchall()]
-    if stored and not refresh:
+    stored = [p for p in stored if re.match(source.file_re, p) and category_of(source, p)]
+    covered = {category_of(source, p).name for p in stored}
+    if stored and not refresh and covered >= {c.name for c in source.categories}:
         return sorted(stored, key=sort_key)
+    # no listing yet, or a category added since it was stored: list again (adds only)
     paths: List[str] = []
     try:
         from huggingface_hub import HfApi
@@ -155,7 +164,8 @@ def list_files(conn, source: Source, seed_dir: str = None, refresh: bool = False
         root = snapshot_dir(source, seed_dir)
         paths = [os.path.relpath(p, root) for p in glob.glob(os.path.join(root, "data", "**", "*.parquet"),
                                                               recursive=True)]
-    paths = sorted((p for p in paths if re.match(source.file_re, p) and category_of(source, p)), key=sort_key)
+    paths = sorted({p for p in list(paths) + stored if re.match(source.file_re, p) and category_of(source, p)},
+                   key=sort_key)
     if paths:
         from psycopg2.extras import execute_values
         with conn.cursor() as cur:
@@ -227,6 +237,7 @@ def _frames(path: str, cat: Category):
     import pandas as pd
     import pyarrow.parquet as pq
     dir_symbol = os.path.basename(os.path.dirname(path))
+    file_symbol = os.path.splitext(os.path.basename(path))[0]
     pf = pq.ParquetFile(path)
     present = set(pf.schema_arrow.names)
     wanted = sorted(set(cat.src_map.values()) & present)
@@ -238,7 +249,8 @@ def _frames(path: str, cat: Category):
                 src = cat.src_map[col]
                 out[col] = df[src] if src in df else None      # optional columns may be absent
             elif col == "symbol":
-                out[col] = dir_symbol          # aggTrades: the symbol is the directory name
+                # aggTrades: the directory name; rates: the file name
+                out[col] = file_symbol if cat.symbol_from_file else dir_symbol
             else:
                 out[col] = cat.constants[col]
         if "symbol" in out:
