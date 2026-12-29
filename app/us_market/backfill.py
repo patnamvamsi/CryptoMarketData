@@ -18,6 +18,20 @@ Daily top-up (weekdays, after the 16:00 ET close):
 
     /opt/yf/bin/python -m app.us_market.backfill run --start "$(date -u -d 'yesterday' +%F)" \
         --end "$(date -u -d 'tomorrow' +%F)" --universe-top 4000
+
+Futures (``--dataset futures``): the continuous front-month series ES, NQ, GC, SI from Yahoo's
+``ES=F``-style tickers into ``us_futures_ohlcv``, the same unadjusted series the h0d4r1 seed
+holds (hourly closes 2026-10-01..20 match the seed's minutes: median difference 0.000%, p99
+<0.08%).  Bars outside regular hours are included (``prepost``).  Yahoo keeps ~30 days of
+1-minute bars, so the older part of a gap is filled once with 60-minute bars
+(``fill-hourly``): ``interval='60m'``, ``source='yahoo_60m'``, one row per hour, written only
+for hours with no row at all; 1-minute inserts skip any hour that holds a 60m row, so no bar
+is counted twice.  Bars built at 1h or coarser are exact over such hours; finer bars are not.
+
+    /opt/yf/bin/python -m app.us_market.backfill run --dataset futures \
+        --start "$(date -u -d '6 days ago' +%F)" --end "$(date -u -d 'tomorrow' +%F)"
+    /opt/yf/bin/python -m app.us_market.backfill fill-hourly --dataset futures \
+        --start 2026-10-08 --end 2026-12-01
 """
 from __future__ import annotations
 
@@ -39,10 +53,34 @@ from typing import Dict, List, Optional, Tuple
 
 log = logging.getLogger("us_backfill")
 
-TABLE = "us_equity_ohlcv"
 COLS = ("time", "exchange", "symbol", "interval", "open", "high", "low", "close", "volume", "source")
+
+
+@dataclass(frozen=True)
+class Dataset:
+    table: str
+    exchange: str
+    catalog: str             # us_symbol_catalog.dataset
+    category: str            # us_seed_files.category
+    ticker_suffix: str = ""  # stored symbol + suffix = Yahoo ticker
+    prepost: bool = False
+    default_symbols: Tuple[str, ...] = ()
+
+    def ticker(self, symbol: str) -> str:
+        return symbol + self.ticker_suffix
+
+
+DATASETS = {
+    "equity": Dataset("us_equity_ohlcv", "us_equity", "equity", "stocks"),
+    "futures": Dataset("us_futures_ohlcv", "us_futures", "futures_ohlcv", "futures1m",
+                       ticker_suffix="=F", prepost=True, default_symbols=("ES", "NQ", "GC", "SI")),
+}
+EQUITY = DATASETS["equity"]
+TABLE = EQUITY.table                 # kept for callers of the equity-only API
 CONSTANTS = {"exchange": "us_equity", "interval": "1m", "source": "yahoo"}
-CATALOG_DATASET = "equity"
+CATALOG_DATASET = EQUITY.catalog
+HOURLY_SOURCE = "yahoo_60m"
+HOUR = dt.timedelta(hours=1)
 CHUNK_DAYS = 7                       # Yahoo allows 8 days of 1m per request; stay inside
 MAX_ATTEMPTS = 4                    # transient-error retries per chunk
 STATE_DIR = os.getenv("US_BACKFILL_STATE") or os.path.expanduser("~/.cache/us_backfill")
@@ -71,9 +109,11 @@ def _us_db():
 
 
 def universe(conn, top: int = 0, since: Optional[dt.date] = None,
-             universe_file: str = None, symbols: Optional[str] = None) -> List[str]:
-    """The symbols to top up: an explicit list, a file (one per line), or the catalog —
-    liquid equities active recently (top ``top`` by total rows)."""
+             universe_file: str = None, symbols: Optional[str] = None, ds: Dataset = EQUITY) -> List[str]:
+    """The symbols to top up: an explicit list, a file (one per line), the dataset's default
+    list (futures), or the catalog — liquid equities active recently (top ``top`` by rows)."""
+    if not symbols and not universe_file and ds.default_symbols:
+        return list(ds.default_symbols)
     if symbols:
         return [s.strip().upper() for s in symbols.split(",") if s.strip()]
     if universe_file:
@@ -88,19 +128,26 @@ def universe(conn, top: int = 0, since: Optional[dt.date] = None,
         return [r[0] for r in cur.fetchall()]
 
 
+def chunk_key(ticker: str, start: dt.date, end: dt.date, kind: str = "") -> str:
+    """us_seed_files path of one chunk; futures chunks carry the Yahoo ticker (``ES=F``), so they
+    never collide with an equity symbol."""
+    mid = f"{kind}/" if kind else ""
+    return f"yahoo/{ticker}/{mid}{start.isoformat()}..{end.isoformat()}"
+
+
 def chunk_paths(symbols: List[str], start: dt.date, end: dt.date) -> List[str]:
     out = []
     for s in symbols:
         cur = start
         while cur < end:
             nxt = min(cur + dt.timedelta(days=CHUNK_DAYS), end)
-            out.append(f"yahoo/{s}/{cur.isoformat()}..{nxt.isoformat()}")
+            out.append(chunk_key(s, cur, nxt))
             cur = nxt
     return out
 
 
 def chunk_window(path: str) -> Tuple[dt.date, dt.date]:
-    _, sym, rng = path.split("/", 2)
+    rng = path.rsplit("/", 1)[1]
     a, b = rng.split("..")
     return dt.date.fromisoformat(a), dt.date.fromisoformat(b)
 
@@ -112,8 +159,9 @@ class TransientFetch(Exception):
     pass
 
 
-def fetch_chunk(symbol: str, start: dt.date, end: dt.date):
-    """1m bars for [start, end) from Yahoo, or None (no data / unavailable).
+def fetch_chunk(symbol: str, start: dt.date, end: dt.date, interval: str = "1m", prepost: bool = False):
+    """Bars for [start, end) from Yahoo (``symbol`` is the Yahoo ticker), or None (no data /
+    unavailable).
 
     Raises TransientFetch for retryable failures and a bare Exception for permanent ones.
     """
@@ -121,7 +169,7 @@ def fetch_chunk(symbol: str, start: dt.date, end: dt.date):
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             df = yf.Ticker(symbol).history(start=start.isoformat(), end=end.isoformat(),
-                                           interval="1m", auto_adjust=False)
+                                           interval=interval, auto_adjust=False, prepost=prepost)
             if df is None:
                 return None
             df = df.dropna(subset=["Open", "High", "Low", "Close"])
@@ -143,17 +191,49 @@ def fetch_chunk(symbol: str, start: dt.date, end: dt.date):
 # ------------------------------------------------------------------ store
 
 
-def _rows(symbol: str, df) -> List[tuple]:
+def _rows(symbol: str, df, ds: Dataset = EQUITY, interval: str = "1m", source: str = "yahoo") -> List[tuple]:
     """(time UTC, exchange, symbol, interval, open, high, low, close, volume, source) tuples."""
+    # by name: with auto_adjust=False column 4 is "Adj Close", not "Volume" (rows written before
+    # 2026-12-29 carry the adjusted close, truncated, as their volume)
+    df = df[["Open", "High", "Low", "Close", "Volume"]]
     out = []
     idx = df.index
     for i in range(len(df)):
         ts = idx[i].to_pydatetime().astimezone(dt.timezone.utc)
         o, h, l, c = (float(df.iloc[i, j]) for j in range(4))
         v = df.iloc[i, 4]
-        out.append((ts, CONSTANTS["exchange"], symbol, CONSTANTS["interval"],
+        out.append((ts, ds.exchange, symbol, interval,
                     round(o, 6), round(h, 6), round(l, 6), round(c, 6),
-                    int(v) if v == v else 0, CONSTANTS["source"]))
+                    int(v) if v == v else 0, source))
+    return out
+
+
+def new_rows(rows: List[tuple], existing: List[Tuple[dt.datetime, str]], hourly: bool = False) -> List[tuple]:
+    """The rows to insert given ``existing`` (time, interval) rows of the symbol in the window.
+
+    1-minute rows: drop exact time matches and minutes inside an hour that holds a 60m row.
+    Hourly rows: keep only hours with no existing row at all."""
+    if not existing:
+        return rows
+    if hourly:
+        starts = sorted(t for t, _ in existing)
+        import bisect
+        keep = []
+        for r in rows:
+            i = bisect.bisect_left(starts, r[0])
+            if i < len(starts) and starts[i] < r[0] + HOUR:
+                continue
+            keep.append(r)
+        return keep
+    times = {t for t, _ in existing}
+    hours = [t for t, iv in existing if iv == "60m"]
+    out = []
+    for r in rows:
+        if r[0] in times:
+            continue
+        if hours and any(h <= r[0] < h + HOUR for h in hours):
+            continue
+        out.append(r)
     return out
 
 
@@ -197,7 +277,8 @@ def _cell(v):
     return str(v)
 
 
-def store_chunk(conn, symbol: str, df, path: str) -> int:
+def store_chunk(conn, symbol: str, df, path: str, ds: Dataset = EQUITY, interval: str = "1m",
+                source: str = "yahoo") -> int:
     """One (symbol, chunk) in one transaction: gap-fill insert + catalog + us_seed_files.
 
     Gap-fill is chunk-prunable: this TimescaleDB build has NO usable (symbol, time) index
@@ -205,30 +286,31 @@ def store_chunk(conn, symbol: str, df, path: str) -> int:
     Instead the existence check is time-bounded — the time predicate prunes hypertable
     chunks, scanning only the few relevant ones — dups are filtered in Python and the rest
     COPY'd in.  Per-symbol advisory lock serializes concurrent runs of the same symbol."""
-    rows = _rows(symbol, df)
-    t_min, t_max = df.index.min(), df.index.max()
+    rows = _rows(symbol, df, ds, interval, source)
+    hourly = interval == "60m"
+    t_min = df.index.min() - (HOUR if not hourly else dt.timedelta(0))
+    t_max = df.index.max() + (HOUR if hourly else dt.timedelta(0))
+    table = ds.table
     with conn.cursor() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"uslive:{symbol}",))
-        cur.execute(f"SELECT time FROM {TABLE} WHERE symbol = %s AND time >= %s AND time <= %s",
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"uslive:{table}:{symbol}",))
+        cur.execute(f"SELECT time, interval FROM {table} WHERE symbol = %s AND time >= %s AND time <= %s",
                     (symbol, t_min, t_max))
-        existing = {r[0] for r in cur.fetchall()}
-        if existing:
-            rows = [r for r in rows if r[0] not in existing]
+        rows = new_rows(rows, cur.fetchall(), hourly=hourly)
         if not rows:
             conn.commit()
             return 0
-        cur.execute(f"CREATE TEMP TABLE _backfill_stage (LIKE {TABLE} INCLUDING DEFAULTS) ON COMMIT DROP")
+        cur.execute(f"CREATE TEMP TABLE _backfill_stage (LIKE {table} INCLUDING DEFAULTS) ON COMMIT DROP")
         cur.copy_expert(f"COPY _backfill_stage ({', '.join(COLS)}) FROM STDIN", _GenStream(_stream(rows)))
         cols = ", ".join(COLS)
         sel = ", ".join(f"s.{c}" for c in COLS)
-        cur.execute(f"INSERT INTO {TABLE} ({cols}) SELECT {sel} FROM _backfill_stage s")
+        cur.execute(f"INSERT INTO {table} ({cols}) SELECT {sel} FROM _backfill_stage s")
         inserted = cur.rowcount
         cur.execute(f"""
             INSERT INTO us_symbol_catalog (dataset, symbol, first_ts, last_ts, rows)
             SELECT %s, %s, min(time), max(time), %s FROM _backfill_stage
-            {CATALOG_UPSERT}""", (CATALOG_DATASET, symbol, int(inserted)))
+            {CATALOG_UPSERT}""", (ds.catalog, symbol, int(inserted)))
         cur.execute("INSERT INTO us_seed_files (source, path, category, rows) VALUES (%s, %s, %s, %s) "
-                    "ON CONFLICT DO NOTHING", ("yahoo", path, "stocks", int(inserted)))
+                    "ON CONFLICT DO NOTHING", ("yahoo", path, ds.category, int(inserted)))
     conn.commit()
     return int(inserted)
 
@@ -263,7 +345,8 @@ def _record(p: Progress, fetched: int, inserted: int):
         p.existing += max(0, fetched - inserted)
 
 
-def _worker(name: str, q: "queue.Queue", p: Progress, state: dict, stop: threading.Event) -> None:
+def _worker(name: str, q: "queue.Queue", p: Progress, state: dict, stop: threading.Event,
+            ds: Dataset = EQUITY) -> None:
     db = _us_db()
     conn = db.connect_bulk()
     try:
@@ -277,14 +360,14 @@ def _worker(name: str, q: "queue.Queue", p: Progress, state: dict, stop: threadi
                 return
             try:
                 symbol, (start, end) = path
-                key = f"yahoo/{symbol}/{start.isoformat()}..{end.isoformat()}"
-                df = fetch_chunk(symbol, start, end)
+                key = chunk_key(ds.ticker(symbol), start, end)
+                df = fetch_chunk(ds.ticker(symbol), start, end, prepost=ds.prepost)
                 if df is None:
                     with p.lock:
                         p.done += 1
                         state[key] = {"status": "empty", "ts": int(time.time())}
                 else:
-                    inserted = store_chunk(conn, symbol, df, key)
+                    inserted = store_chunk(conn, symbol, df, key, ds)
                     _record(p, len(df), inserted)
                     with p.lock:
                         state[key] = {"status": "ok", "rows": inserted, "ts": int(time.time())}
@@ -294,7 +377,7 @@ def _worker(name: str, q: "queue.Queue", p: Progress, state: dict, stop: threadi
                 with p.lock:
                     p.done += 1
                     p.failed.append(f"{path[0]}: {e!r}"[:160])
-                    state[f"yahoo/{path[0]}/{path[1][0]}..{path[1][1]}"] = {"status": "failed", "err": str(e)[:200],
+                    state[chunk_key(ds.ticker(path[0]), *path[1])] = {"status": "failed", "err": str(e)[:200],
                                                                                 "ts": int(time.time())}
                 log.warning("%s failed: %r", path[0], str(e)[:120])
             finally:
@@ -305,8 +388,9 @@ def _worker(name: str, q: "queue.Queue", p: Progress, state: dict, stop: threadi
 
 def run(start: dt.date, end: dt.date, top: int = 0, universe_file: str = None,
         symbols: Optional[str] = None, workers: int = 3, dry_run: bool = False,
-        force: bool = False, limit: int = 0) -> dict:
+        force: bool = False, limit: int = 0, dataset: str = "equity") -> dict:
     """Fill [start, end) with Yahoo 1m bars for the universe. Returns a summary dict."""
+    ds = DATASETS[dataset]
     if not (start < end):
         raise SystemExit("--start must be before --end")
     if (end - start).days > 60:
@@ -316,7 +400,7 @@ def run(start: dt.date, end: dt.date, top: int = 0, universe_file: str = None,
     db = _us_db()
     conn = db.connect_bulk()
     try:
-        univ = universe(conn, top=top, universe_file=universe_file, symbols=symbols)
+        univ = universe(conn, top=top, universe_file=universe_file, symbols=symbols, ds=ds)
         if limit:
             univ = univ[:limit]
         if not univ:
@@ -329,27 +413,27 @@ def run(start: dt.date, end: dt.date, top: int = 0, universe_file: str = None,
                 todos.append((s, (cur, nxt)))
                 cur = nxt
         if not force:
-            have = loaded_paths(conn, [f"yahoo/{s}/{a}..{b}" for s, (a, b) in todos])
-            kept = [t for t in todos if f"yahoo/{t[0]}/{t[1][0]}..{t[1][1]}" not in have]
+            have = loaded_paths(conn, [chunk_key(ds.ticker(s), a, b) for s, (a, b) in todos])
+            kept = [t for t in todos if chunk_key(ds.ticker(t[0]), *t[1]) not in have]
             p0 = Progress(skipped=len(todos) - len(kept))
             log.info("%d chunks total, %d already recorded (skipped), %d to fetch",
                      len(todos), p0.skipped, len(kept))
             todos = kept
         if dry_run:
-            _dry(univ, start, end, p0)
+            _dry(univ, start, end, p0, ds)
             return _summary(p0, dry_run=True)
-        return _run_workers(todos, workers)
+        return _run_workers(todos, workers, ds)
     finally:
         conn.close()
 
 
-def _dry(univ: List[str], start: dt.date, end: dt.date, p0: Progress) -> None:
+def _dry(univ: List[str], start: dt.date, end: dt.date, p0: Progress, ds: Dataset = EQUITY) -> None:
     total = 0
     for s in univ[:10]:
         cur, n = start, 0
         while cur < end:
             nxt = min(cur + dt.timedelta(days=CHUNK_DAYS), end)
-            df = fetch_chunk(s, cur, nxt)
+            df = fetch_chunk(ds.ticker(s), cur, nxt, prepost=ds.prepost)
             n += 0 if df is None else len(df)
             cur = nxt
         total += n
@@ -357,7 +441,7 @@ def _dry(univ: List[str], start: dt.date, end: dt.date, p0: Progress) -> None:
     log.info("dry-run: 10 symbols -> %d bars; full run estimated ~%d", total, total * len(univ) // 10)
 
 
-def _run_workers(todos: List[Tuple[str, Tuple[dt.date, dt.date]]], workers: int) -> dict:
+def _run_workers(todos: List[Tuple[str, Tuple[dt.date, dt.date]]], workers: int, ds: Dataset = EQUITY) -> dict:
     q: "queue.Queue" = queue.Queue()
     for t in todos:
         q.put(t)
@@ -369,7 +453,7 @@ def _run_workers(todos: List[Tuple[str, Tuple[dt.date, dt.date]]], workers: int)
             state = json.load(f)
     p = Progress()
     stop = threading.Event()
-    ths = [threading.Thread(target=_worker, args=(f"bf-{i}", q, p, state, stop), daemon=True)
+    ths = [threading.Thread(target=_worker, args=(f"bf-{i}", q, p, state, stop, ds), daemon=True)
            for i in range(max(1, workers))]
     for t in ths:
         t.start()
@@ -384,6 +468,41 @@ def _run_workers(todos: List[Tuple[str, Tuple[dt.date, dt.date]]], workers: int)
     with open(state_path, "w") as f:
         json.dump(state, f)
     return _summary(p)
+
+
+def fill_hourly(start: dt.date, end: dt.date, symbols: Optional[str] = None, dataset: str = "futures",
+                dry_run: bool = False) -> dict:
+    """One-off: 60m Yahoo bars for [start, end), written only for hours with no stored row
+    (see the module docstring). Recorded in us_seed_files as yahoo/<ticker>/60m/<start>..<end>."""
+    if not (start < end):
+        raise SystemExit("--start must be before --end")
+    ds = DATASETS[dataset]
+    db = _us_db()
+    conn = db.connect_bulk()
+    p = Progress()
+    try:
+        univ = universe(conn, symbols=symbols, ds=ds)
+        for s in univ:
+            key = chunk_key(ds.ticker(s), start, end, kind="60m")
+            if loaded_paths(conn, [key]):
+                p.skipped += 1
+                continue
+            df = fetch_chunk(ds.ticker(s), start, end, interval="60m", prepost=ds.prepost)
+            if df is None:
+                p.done += 1
+                log.info("%s: no 60m bars", s)
+                continue
+            if dry_run:
+                p.done += 1
+                p.fetched += len(df)
+                log.info("dry-run %s: %d 60m bars %s..%s", s, len(df), df.index.min(), df.index.max())
+                continue
+            inserted = store_chunk(conn, s, df, key, ds, interval="60m", source=HOURLY_SOURCE)
+            _record(p, len(df), inserted)
+            log.info("%s: %d 60m bars, %d written (hours with no stored row)", s, len(df), inserted)
+    finally:
+        conn.close()
+    return _summary(p, dry_run=dry_run)
 
 
 def _summary(p: Progress, dry_run: bool = False) -> dict:
@@ -404,8 +523,12 @@ def status() -> dict:
             chunks, rows, lo, hi = cur.fetchone()
             cur.execute("SELECT max(time) FROM us_equity_ohlcv WHERE source='yahoo'")
             latest = cur.fetchone()[0]
+            cur.execute("SELECT symbol, max(time) FROM us_futures_ohlcv WHERE source='yahoo' "
+                        "AND time > now() - interval '45 days' GROUP BY 1 ORDER BY 1")
+            futures = {s: str(t) for s, t in cur.fetchall()}
         return {"yahoo_chunks_recorded": chunks, "yahoo_rows_inserted": int(rows or 0),
                 "yahoo_latest_bar": str(latest) if latest else None,
+                "yahoo_futures_latest_bar": futures,
                 "chunk_rows_min_max": [int(lo or 0), int(hi or 0)]}
     finally:
         conn.close()
@@ -429,6 +552,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     r.add_argument("--limit", type=int, default=0, help="only the first N universe symbols (testing)")
     r.add_argument("--dry-run", action="store_true", help="fetch a sample, count bars, write nothing")
     r.add_argument("--force", action="store_true", help="re-fetch chunks already recorded in us_seed_files")
+    r.add_argument("--dataset", choices=sorted(DATASETS), default="equity",
+                   help="equity (default) or futures (ES, NQ, GC, SI unless --symbols)")
+
+    h = sub.add_parser("fill-hourly", help="one-off: 60m bars for hours with no stored row")
+    h.add_argument("--start", required=True, type=dt.date.fromisoformat)
+    h.add_argument("--end", required=True, type=dt.date.fromisoformat)
+    h.add_argument("--symbols", metavar="A,B,C")
+    h.add_argument("--dataset", choices=sorted(DATASETS), default="futures")
+    h.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("status", help="what the yahoo top-up has so far")
 
@@ -438,9 +570,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "status":
         print(json.dumps(status(), indent=2, default=str))
         return 0
+    if args.cmd == "fill-hourly":
+        res = fill_hourly(args.start, args.end, symbols=args.symbols, dataset=args.dataset, dry_run=args.dry_run)
+        return 0 if not res["failed"] else 2
     res = run(start=args.start, end=args.end, top=args.universe_top, universe_file=args.universe,
               symbols=args.symbols, workers=args.workers, dry_run=args.dry_run,
-              force=args.force, limit=args.limit)
+              force=args.force, limit=args.limit, dataset=args.dataset)
     return 0 if not res["failed"] else 2
 
 
